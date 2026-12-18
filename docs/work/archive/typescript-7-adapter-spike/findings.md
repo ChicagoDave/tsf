@@ -227,3 +227,25 @@ The four criteria were fixed in the plan before any result was known.
 - **How a consumer would get 7.1.** The peer range `>=5.7 <7` excludes it today. `compileWithTs7` resolves TypeScript from the workspace being built, so a consumer would install `typescript@7` in their own project while TSF keeps its own 6.0.
 - **What making the adapter selectable would take:** a member in the `transpiler` union in `src/types.ts`; `VALID_TRANSPILERS` in `src/config/validator.ts`; a case in `getCompiler`; the peer range; the README's TypeScript versions note; and `.github/workflows/publish.yml`, which after a merge installs the linux 7.1 binary and runs the 7.1 leg and the probe before every release. A selectable adapter also puts its messages in front of users, so that plan needs a language phase.
 - **Exercised on one platform**: macOS arm64.
+
+## 9. Does 7.1 make TSF work the same or better? YES (Sharpee, 2026-12-18)
+
+A separate shallow clone of Sharpee (commit 44b943d, 35 TSF projects, `local` target) was built three times with TSF's real `build` command. The 7.1 run used `tests/ts7-probe/build-workspace.cjs`, which swaps only the compile function. All runs used `--no-check`, macOS arm64, Node v25.8.1, one run each.
+
+| Compiler | Result | Wall time | Files emitted |
+|---|---|---|---|
+| TypeScript 5.9.3 (what Sharpee's installed TSF 1.1.0 uses today) | builds clean | 44.8 s | 6483 |
+| TypeScript 6.0.3 (TSF's tsc adapter) | builds clean | 45.8 s | 6483 |
+| TypeScript 7.1.2 (the spike's adapter) | builds clean | 13.8 s | 6483 |
+
+**Same.** Output compared file by file against the 6.0.3 build (5.9.3 and 6.0.3 are byte-identical to each other in all 6483 files):
+
+- `.js`: all 1722 files byte-identical.
+- `.d.ts`: 1515 identical, 207 different. 202 differ only in quote style (7.1 keeps the source's single quotes). The other 5 differ in the order of union members, a dropped redundant `| undefined`, and one string whose quotes are escaped differently. Read as type-equivalent; `stories/dungeo` compiled against the 7.1-emitted declarations of its dependencies without error.
+- Source maps: all 3039 differ. 1793 differ only by a dropped empty `"sourceRoot"` field. The other 1246 have different `mappings` for some lines (the hoisted `exports.x = x` lines are mapped differently). The JavaScript they describe is identical.
+
+**Better.** About 3.3 times faster on this workspace.
+
+**What it took.** Sharpee as committed does not build on 7.1, and fails the same way on 6.0.3: both report the same 442 errors, 34 for `moduleResolution: node`, 1 for `baseUrl`, and the rest from TypeScript 6's `types` default no longer including `@types/node`. Three tsconfig edits in the clone fixed both: `moduleResolution: bundler` and `types: ["node"]` in `tsconfig.base.json`; the same resolution change and no `baseUrl` in `stories/dungeo/tsconfig.json`; `types: ["node"]` in `packages/platform-browser/tsconfig.json`. Those edits change nothing in the 5.9.3 output.
+
+**Not covered.** The `esm` and `npm` targets; TSF's separate `tsc -b` pre-check (skipped with `--no-check`); Sharpee's own tests on the 7.1 output; bundler paths (Sharpee uses the tsc transpiler); any other platform. TSF still has no setting that selects 7.1.
