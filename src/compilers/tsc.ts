@@ -297,8 +297,16 @@ function collectOutputFiles(dir: string, files: string[]): void {
  * structure: outDir/packages/app/src/index.js instead of outDir/index.js.
  * This function moves the package's own files to outDir root and removes
  * the nested directories (including duplicated dependency source output).
+ *
+ * Exported for the TypeScript 7.1 adapter (src/compilers/tsc7.ts), which emits
+ * the same widened layout and must flatten it the same way.
+ *
+ * @param outDir - Absolute output directory the compiler emitted into
+ * @param workspaceRoot - Workspace root the rootDir was widened to
+ * @param pkg - The package whose own output is kept
+ * @param context - Log context (`package:target`)
  */
-function flattenWidenedOutput(
+export function flattenWidenedOutput(
   outDir: string,
   workspaceRoot: string,
   pkg: PackageInfo,
@@ -459,8 +467,13 @@ function collectFilesRecursive(dir: string, files: string[], extensions: string[
 /**
  * Get the output-relative entry point for a package.
  * tsc strips rootDir, so src/index.ts with rootDir=src becomes index.js.
+ *
+ * Exported for the TypeScript 7.1 adapter (src/compilers/tsc7.ts).
+ *
+ * @param pkg - Package whose entry point is mapped
+ * @returns The entry point relative to the output directory, with a `.js` extension
  */
-function getOutputEntryPoint(pkg: PackageInfo): string {
+export function getOutputEntryPoint(pkg: PackageInfo): string {
   // Package-relative effective rootDir ('' when it is the package root itself).
   const rootDir = path.relative(pkg.path, resolveRootDir(pkg.tsconfig)).split(path.sep).join('/');
 
@@ -475,7 +488,17 @@ function getOutputEntryPoint(pkg: PackageInfo): string {
   return entry.replace(/\.tsx?$/, '.js');
 }
 
-function getTransitiveDeps(
+/**
+ * Collects every workspace package reachable from a package through its
+ * dependencies, direct and indirect.
+ *
+ * Exported for the TypeScript 7.1 adapter (src/compilers/tsc7.ts).
+ *
+ * @param pkgName - Name of the package to start from (not included in the result)
+ * @param workspacePackages - All workspace packages, keyed by name
+ * @returns Names of the reachable dependencies; names absent from the map are kept
+ */
+export function getTransitiveDeps(
   pkgName: string,
   workspacePackages: Map<string, PackageInfo>,
 ): Set<string> {

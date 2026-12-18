@@ -112,3 +112,91 @@ Corrected inventory, read by the planner on 2026-12-18 and carried over from the
 - Only darwin-arm64 was exercised. The publish workflow runs on Linux, where a frozen install will now also fetch the linux 7.1 binary and run the probe test.
 - How the adapter locates 7.1 at run time is a Phase 2 design input (section 1).
 - Workspace `paths` injection without `baseUrl` on 7.1 was not probed here; it is the first thing the Phase 2 compat leg exercises.
+
+## 7. Phase 2: the adapter and the two-leg compat suite
+
+**Added**: `src/compilers/tsc7.ts` exports `createTs7Compiler(typescriptFrom)` and `compileWithTs7`, both matching `CompileFn`, which is unchanged. The adapter is not registered in `getCompiler`, the `transpiler` type or the config validator. `src/compilers/tsc.ts` changed only by exporting three existing helpers. `tests/ts6-compat.test.ts` runs its 15 adapter-driven cases once per leg.
+
+All results below are Observed on macOS arm64, Node v25.8.1, on 2026-12-18.
+
+### Per-case results
+
+| Case | 6.0.3 leg (`compile`) | 7.1.2 leg (`createTs7Compiler`) |
+|---|---|---|
+| Package with no workspace deps compiles cleanly | pass | pass |
+| Local build of a dependent package injects no deprecated option | pass | pass |
+| npm staging build (orchestrator shape) | pass | pass |
+| Relative-imports staging build | pass | pass |
+| CommonJS target over a bundler-resolution tsconfig | pass | pass |
+| `./src`-prefixed rootDir, local build | pass | pass |
+| `./src`-prefixed rootDir, npm staging build | pass | pass |
+| Nested rootDir, local build | `it.fails` (issue 3 flatten defect) | `it.fails`, same wrong layout (`dist/lib/index.js`) |
+| Nested rootDir, npm staging build | `it.fails` (issue 3 flatten defect) | `it.fails`, same wrong layout |
+| User-declared `paths` without `baseUrl` are honored | pass | pass |
+| rootDir omitted, local build | pass | pass |
+| rootDir omitted, npm staging build | pass | pass |
+| Warns when `module` is unset and emits the compiler default | pass (ESM) | pass (ESM) |
+| No warning when the target sets `module`; maps `preserve` | pass | pass |
+| A user's own `baseUrl` is surfaced | pass: build fails with the 6.x deprecation | pass with a 7.x expectation: build fails with one diagnostic naming `baseUrl` as removed |
+
+The 6.0 leg is 15 adapter cases plus the esbuild declaration case and three `resolveRootDir` cases, which still run once: 19 cases, 17 passing and 2 `it.fails`, as on main. The two `it.fails` cases were run unmarked once on both legs to confirm they fail on the same assertion with the same layout, then marked again.
+
+**The one 7.x expectation** is the user-`baseUrl` case. TypeScript 7 removed the option (TS5102) where 6.x deprecates it, so the wording differs; the outcome ADR-0002 Decision 2 requires is the same on both: the build fails and the user's error is surfaced, on 7.x exactly once.
+
+**No adapter fix was needed** to make a 7.1 case pass, and no case needed `it.fails` for a 7.1 defect.
+
+### The adapter's own contract (7.1 only)
+
+Eleven more cases cover what the shared cases do not:
+
+- `outputFiles`, source and declaration maps included, and an untouched tsconfig on disk;
+- a dependent package's tsconfig untouched after a build that injects `paths` and widens rootDir;
+- a type error formatted as `packages/core/src/index.ts(2,14): error TS2322: ...`;
+- `compileWithTs7` loading TypeScript 7 from the workspace being built;
+- a `preserve` target over a commonjs tsconfig keeping ES module syntax;
+- a user's own `paths` entry kept instead of the injected one, shown with an entry that names a different file;
+- a relative build repointing an emitted relative specifier whose target is missing from the output;
+- four refusals that write nothing: a TypeScript older than 7, no TypeScript found, an unreadable tsconfig, and a Node that cannot `require()` an ES module. The last one overrides `process.features.require_module`; it is the only override in the suite and it is of the Node runtime, not of TypeScript.
+
+Four of these were added after the mutation check, which found the relative-import repair and declaration maps untested on the 7.1 adapter.
+
+**Two shared cases are weak on both legs, and were left as they are on main.** The mutation check graded them as assertions that cannot fail:
+
+- "does not warn when the target sets module, and maps preserve": the fixture's tsconfig already sets `module: esnext`, so the output is the same whether or not `preserve` is mapped.
+- "honors user-declared paths without baseUrl and injects nothing for them": the user's entry names the same file the adapter would inject.
+
+The 7.1-only cases above cover both behaviors with fixtures that can fail. The 6.0 leg still has only the weak versions; the stronger `preserve` fixture (bundler with commonjs) is not valid on TypeScript 5.x, so it cannot simply replace the shared case.
+
+**Untested**: the refusal when `typescript/sync` itself fails to load from a TypeScript 7 that resolves (TypeScript 7.0, which shipped without an API, is the real instance). Testing it needs a 7.0 install.
+
+### Built adapter
+
+After `pnpm build` (TypeScript 6.0.3), `node tests/ts7-probe/run-built-adapter.cjs` loaded `dist/compilers/tsc7.js` from plain CommonJS, compiled a two-package workspace with 7.1.2 and reported `index.js` and `index.d.ts` emitted for both packages. This driver is run by hand; it is not part of `vitest run`.
+
+### Wall-clock time
+
+Single verbose run, per-case times summed: the 15 cases took about 1.6 s on the 6.0 leg and about 0.6 s on the 7.1 leg. Each 7.1 case opens and closes its own API instance (two or three per case). These are fixtures of two tiny packages, so the ratio says nothing reliable about a real workspace.
+
+### Behavior differences between the legs
+
+1. **Removed options.** 6.x reports a user's `baseUrl` as a deprecation; 7.x reports it as removed. Both fail the build.
+2. **No resolution downgrade.** The 6.0 adapter downgrades bundler resolution to node10 on TypeScript 5.x only. The 7.1 adapter has no such branch: 7.x accepts bundler with commonjs and has no node10.
+3. **Diagnostics need deduplicating on 7.x.** An options error is returned by two of the per-kind calls; the adapter passes the union through `sortAndDeduplicateDiagnostics`. This also sorts them, so their order can differ from the 6.0 leg's.
+4. **Options are enum numbers.** The adapter looks `module` up by member name in the loaded 7.x `ModuleKind`; it never passes a tsconfig string.
+5. **Where TypeScript comes from.** The 6.0 adapter imports `typescript`. The 7.1 adapter resolves it from a directory: the one given to `createTs7Compiler`, or the workspace root for `compileWithTs7`.
+
+### Kept the same on purpose
+
+- Config-parse errors (`parsed.errors`) are not added to the result, because the 6.0 adapter does not add them either. Whether both should is a separate question.
+- The widened-rootDir check and the `paths` planning are copied from `compile` in `tsc.ts`, about sixty lines. This is a second copy of the site open issue 3 names; a later consolidation has to update both files.
+
+### What the adapter still needs from TypeScript 6.0
+
+`tsc7.ts` imports `resolveRootDir` and the `tsc.ts` helpers, and both of those modules import the 6.0 `typescript` at load. The 7.1 adapter therefore cannot run without TypeScript 6.0 installed beside it. In a consumer's project that holds as long as TSF keeps `typescript ~6.0.3` as its own dependency.
+
+### Not checked in Phase 2
+
+- Any platform other than macOS arm64, and any Node other than v25.8.1.
+- TypeScript 5.9.3 on the restructured suite. The 6.0 leg was re-proved on 6.0.3 only.
+- A real multi-package workspace such as Sharpee; every fixture here is two tiny packages.
+- Declaration maps, incremental builds, project references and `tsf watch`, none of which the compat cases exercise.

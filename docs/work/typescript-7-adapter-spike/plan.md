@@ -102,8 +102,8 @@
   - Run `pnpm exec vitest run tests/ts6-compat.test.ts` and see both legs reported with those counts.
   - Run `pnpm build`, then `node tests/ts7-probe/run-built-adapter.cjs`, and see it list the index.js and index.d.ts that the 7.1 compile emitted.
   - Run `pnpm exec vitest run` and see every file green.
-- **Demonstrated**: 
-- **Status**: CURRENT (since 2026-12-18)
+- **Demonstrated**: 2026-12-18. `pnpm exec vitest run tests/ts6-compat.test.ts` reported 45 tests passed: the tsc adapter under TypeScript 6.0.3 with 15 cases, the TypeScript 7 adapter under 7.1.2 with the same 15, the 4 cases that run once, and 11 cases for the 7.1 adapter's own contract. On each leg 13 cases pass and the 2 nested-rootDir cases are `it.fails`; run unmarked once, both legs failed them on the same assertion with the same layout. With the 4 run-once cases the 6.0 leg is 19 cases, 17 passing and 2 `it.fails`, as on main. One 7.1 case carries a 7.x expectation (a user's baseUrl: the build fails with one diagnostic naming baseUrl as removed); none needed an adapter fix or a 7.1-specific `it.fails`. `pnpm build` was clean on 6.0.3, and `node tests/ts7-probe/run-built-adapter.cjs` then reported ok with `index.js` and `index.d.ts` emitted for both packages by TypeScript 7.1.2. `pnpm exec vitest run` reported 15 files and 220 tests passed. `git diff main -- package.json` printed nothing, and `getCompiler`, the transpiler type and the validator are unchanged. Beyond the plan: 11 contract cases were added to `tests/ts6-compat.test.ts`, 4 of them after the mutation check found the relative-import repair and declaration maps untested. Not demonstrated: any platform other than macOS arm64, any Node other than v25.8.1, and TypeScript 5.9.3 on the restructured suite. [verified: test event "Tests passed — 1 passed 45 passed" 2026-12-18T08:23:21Z, after the last edit to tests/ts6-compat.test.ts at 08:23:18Z; build event "pnpm build … && node tests/ts7-probe/run-built-adapter.cjs" passed 2026-12-18T08:23:41Z, after the last src edit at 08:19:26Z; `pnpm exec vitest run` re-run by work-summary-writer, 15 files 220 passed, 2026-12-18T08:50:49Z]
+- **Status**: DONE
 
 ### Phase 3: Report the go/no-go finding and draft the second-adapter ADR
 - **Tier**: Small
@@ -145,4 +145,4 @@
   - Read the go/no-go section of the findings and see one verdict, with every criterion marked.
   - Run `git diff main -- package.json` and see no output.
 - **Demonstrated**: 
-- **Status**: PENDING
+- **Status**: CURRENT (since 2026-12-18)

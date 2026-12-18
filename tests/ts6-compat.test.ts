@@ -1,34 +1,74 @@
 /**
- * @fileoverview TypeScript 6.0 compatibility tests for the tsc adapter
+ * @fileoverview TypeScript compatibility tests for the compile adapters
  * @module tsf/tests/ts6-compat
  *
  * Real-path tests: each case writes a small workspace whose tsconfigs are
  * valid on TypeScript 5.9 and 6.0 alike and carry no deprecated option of their
- * own (nodenext resolution, no baseUrl, explicit types), drives `compile()` from
- * src/compilers/tsc.ts against it with no stubs, and asserts on the files tsc
+ * own (nodenext resolution, no baseUrl, explicit types), drives a compile
+ * adapter against it with no stubs, and asserts on the files the compiler
  * actually emitted and on the diagnostics it returned.
  *
- * The suite is the acceptance gate for ADR-0002: the adapter injects only
- * absolute `paths` entries, never `baseUrl`, and downgrades bundler resolution
- * to node10 only on TypeScript 5.x. It also covers the 6.0 default changes TSF
- * pins or warns about (rootDir, module). Cases map to rows B3-B5, B7 and D1-D3
- * in docs/work/archive/typescript-6-compat/findings.md. The suite must pass on 5.9 and 6.0.
+ * The adapter-driven cases run once per LEG:
+ * - `compile()` from src/compilers/tsc.ts on the installed TypeScript (5.9 or 6.0);
+ * - `createTs7Compiler()` from src/compilers/tsc7.ts on the TypeScript 7.1 held in
+ *   tests/ts7-probe (the 7.1 adapter spike, docs/work/typescript-7-adapter-spike).
+ * Each leg takes its version gate from the compiler it runs. A case whose
+ * expectation legitimately differs on 7.x says so where it branches, and has a
+ * row in that spike's findings.md.
+ *
+ * The suite is the acceptance gate for ADR-0002: an adapter injects only
+ * absolute `paths` entries, never `baseUrl`, and the tsc adapter downgrades
+ * bundler resolution to node10 only on TypeScript 5.x. It also covers the 6.0
+ * default changes TSF pins or warns about (rootDir, module). Cases map to rows
+ * B3-B5, B7 and D1-D3 in docs/work/archive/typescript-6-compat/findings.md. The
+ * tsc leg must pass on 5.9 and 6.0.
  */
 
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import { createRequire } from 'module';
 import * as ts from 'typescript';
-import { compile } from '../src/compilers/tsc';
+import type { CompileFn } from '../src/compilers';
+import { compile as compileWithTsc } from '../src/compilers/tsc';
+import { compileWithTs7, createTs7Compiler } from '../src/compilers/tsc7';
 import { compileWithEsbuild } from '../src/compilers/esbuild';
 import { resolveRootDir } from '../src/utils/tsconfig';
 import * as logger from '../src/utils/logger';
 import type { PackageInfo, ResolvedTarget } from '../src/types';
 
 const TMP = path.resolve(__dirname, '.ts6-compat-tmp');
-const TS6 = Number(ts.versionMajorMinor.split('.')[0]) >= 6;
 
-const DEPRECATION = /deprecated/i;
+/** Where TypeScript 7.1 is installed: a workspace member, so the root stays on 6.0. */
+const TS7_HOME = path.resolve(__dirname, 'ts7-probe');
+const TS7_VERSION: string = createRequire(path.join(TS7_HOME, 'package.json'))('typescript').version;
+
+/** One compile adapter and the TypeScript it runs. */
+interface Leg {
+  adapter: string;
+  version: string;
+  major: number;
+  compile: CompileFn;
+}
+
+const LEGS: Leg[] = [
+  {
+    adapter: 'tsc adapter',
+    version: ts.version,
+    major: Number(ts.versionMajorMinor.split('.')[0]),
+    compile: compileWithTsc,
+  },
+  {
+    adapter: 'TypeScript 7 adapter',
+    version: TS7_VERSION,
+    major: Number(TS7_VERSION.split('.')[0]),
+    compile: createTs7Compiler(TS7_HOME),
+  },
+];
+
+/** A deprecation (6.x wording) or a removal (7.x wording) of a compiler option. */
+const DEPRECATION = /deprecated|has been removed/i;
 
 interface TsconfigJson {
   compilerOptions: Record<string, unknown>;
@@ -149,7 +189,8 @@ function deprecations(diagnostics: string[]): string[] {
   return diagnostics.filter((d) => DEPRECATION.test(d));
 }
 
-describe('ts6-compat: tsc adapter under TypeScript ' + ts.version, () => {
+describe.each(LEGS)('ts6-compat: $adapter under TypeScript $version', (leg) => {
+  const compile = leg.compile;
   let ws: Workspace;
 
   beforeEach(() => {
@@ -342,6 +383,81 @@ describe('ts6-compat: tsc adapter under TypeScript ' + ts.version, () => {
     });
   });
 
+  // Findings D1 — 6.0 defaults `module` to esnext regardless of target (5.x: es2015
+  // for ES2015+ targets, commonjs for ES3/ES5). TSF does not pin it but warns; the
+  // emitted format follows the installed compiler, ESM for this ES2022 fixture on both.
+  it('warns when neither the target nor the tsconfig sets module, and emits the compiler default', () => {
+    // Neither `module` nor `moduleResolution`: 5.x rejects bundler resolution with its
+    // default commonjs module (TS5095), so the resolution default must float too.
+    const { module: _m, moduleResolution: _r, ...rest } = CLEAN_TSCONFIG.compilerOptions;
+    const tsconfig: TsconfigJson = { compilerOptions: rest, include: ['src/**/*'] };
+    ws = makeWorkspace(tsconfig, tsconfig);
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const result = compile(ws.core, localTarget(), ws.root, ws.packages);
+
+      expect(result.diagnostics).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"module"'), '@test/core:local');
+      const out = fs.readFileSync(path.join(ws.core.path, 'dist', 'index.js'), 'utf-8');
+      expect(out).toContain('export const greet');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not warn when the target sets module, and maps preserve', () => {
+    ws = makeWorkspace(BUNDLER_TSCONFIG, BUNDLER_TSCONFIG);
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const result = compile(ws.core, localTarget({ module: 'preserve' }), ws.root, ws.packages);
+
+      expect(result.diagnostics).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+      expect(fs.readFileSync(path.join(ws.core.path, 'dist', 'index.js'), 'utf-8')).toContain('export const greet');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // Findings B6 — a user's own deprecated option must be surfaced, never swallowed.
+  it("surfaces the user's own baseUrl deprecation on 6.x and removal on 7.x, and honors it on 5.x", () => {
+    ws = makeWorkspace({
+      compilerOptions: {
+        ...CLEAN_TSCONFIG.compilerOptions,
+        baseUrl: '.',
+        paths: { '@test/core': ['../core/src/index.ts'] },
+      },
+      include: ['src/**/*'],
+    });
+    compile(ws.core, localTarget(), ws.root, ws.packages);
+    const result = compile(ws.app, localTarget(), ws.root, ws.packages);
+
+    if (leg.major >= 7) {
+      // 7.x removed baseUrl outright: the user's error is still surfaced, once, as a failed build.
+      expect(result.success).toBe(false);
+      expect(result.diagnostics.filter((d) => /baseUrl/.test(d) && /has been removed/.test(d))).toHaveLength(1);
+    } else if (leg.major === 6) {
+      expect(result.success).toBe(false);
+      expect(result.diagnostics.some((d) => /baseUrl/.test(d) && DEPRECATION.test(d))).toBe(true);
+    } else {
+      expect(result.success).toBe(true);
+      expect(fs.existsSync(path.join(ws.app.path, 'dist', 'index.js'))).toBe(true);
+    }
+  });
+});
+
+// Cases that do not go through a compile adapter's `CompileFn`; they run once, on the installed TypeScript.
+describe('ts6-compat: esbuild declarations and resolveRootDir under TypeScript ' + ts.version, () => {
+  let ws: Workspace;
+
+  beforeEach(() => {
+    ws = makeWorkspace();
+  });
+
+  afterAll(() => {
+    fs.rmSync(TMP, { recursive: true, force: true });
+  });
+
   // Findings D3 — the esbuild adapter's declaration-only tsc pass pins rootDir the same way.
   it('esbuild declaration emit places .d.ts at outDir root when rootDir is omitted', () => {
     const { rootDir: _omitted, ...rest } = BUNDLER_TSCONFIG.compilerOptions;
@@ -385,62 +501,187 @@ describe('ts6-compat: tsc adapter under TypeScript ' + ts.version, () => {
       expect(resolveRootDir(ws.core.tsconfig)).toBe(ws.core.path);
     });
   });
+});
 
-  // Findings D1 — 6.0 defaults `module` to esnext regardless of target (5.x: es2015
-  // for ES2015+ targets, commonjs for ES3/ES5). TSF does not pin it but warns; the
-  // emitted format follows the installed compiler, ESM for this ES2022 fixture on both.
-  it('warns when neither the target nor the tsconfig sets module, and emits the compiler default', () => {
-    // Neither `module` nor `moduleResolution`: 5.x rejects bundler resolution with its
-    // default commonjs module (TS5095), so the resolution default must float too.
-    const { module: _m, moduleResolution: _r, ...rest } = CLEAN_TSCONFIG.compilerOptions;
-    const tsconfig: TsconfigJson = { compilerOptions: rest, include: ['src/**/*'] };
-    ws = makeWorkspace(tsconfig, tsconfig);
-    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+// The 7.1 adapter's own contract: what it writes beyond the shared cases, and every
+// way it refuses. Each case is a line of its Behavior Statement; none stubs TypeScript.
+describe('ts6-compat: TypeScript 7 adapter contract under TypeScript ' + TS7_VERSION, () => {
+  const compile = createTs7Compiler(TS7_HOME);
+  let ws: Workspace;
+
+  beforeEach(() => {
+    ws = makeWorkspace();
+  });
+
+  afterAll(() => {
+    fs.rmSync(TMP, { recursive: true, force: true });
+  });
+
+  it('returns the emitted files, maps included, as outputFiles and leaves the tsconfig on disk untouched', () => {
+    const tsconfigBefore = fs.readFileSync(ws.core.tsconfig, 'utf-8');
+
+    const result = compile(ws.core, localTarget({ sourceMap: true, declarationMap: true }), ws.root, ws.packages);
+
+    const dist = path.join(ws.core.path, 'dist');
+    expect(result.success).toBe(true);
+    expect([...result.outputFiles].sort()).toEqual(
+      ['index.d.ts', 'index.d.ts.map', 'index.js', 'index.js.map'].map((f) => path.join(dist, f)),
+    );
+    expect(fs.existsSync(path.join(dist, 'index.d.ts.map'))).toBe(true);
+    expect(fs.readFileSync(ws.core.tsconfig, 'utf-8')).toBe(tsconfigBefore);
+  });
+
+  it('reports a type error as file(line,col): error TSnnnn relative to the workspace root, and fails the build', () => {
+    fs.appendFileSync(path.join(ws.core.path, 'src', 'index.ts'), 'export const bad: number = "x";\n');
+
+    const result = compile(ws.core, localTarget(), ws.root, ws.packages);
+
+    expect(result.success).toBe(false);
+    expect(result.diagnostics).toEqual([
+      `${path.join('packages', 'core', 'src', 'index.ts')}(2,14): error TS2322: Type 'string' is not assignable to type 'number'.`,
+    ]);
+  });
+
+  it('compileWithTs7 loads TypeScript 7 from the workspace being built', () => {
+    // Give the temp workspace its own typescript@7, as a consumer's project would have.
+    fs.mkdirSync(path.join(ws.root, 'node_modules'), { recursive: true });
+    fs.symlinkSync(
+      fs.realpathSync(path.join(TS7_HOME, 'node_modules', 'typescript')),
+      path.join(ws.root, 'node_modules', 'typescript'),
+      'dir',
+    );
+
+    const result = compileWithTs7(ws.core, localTarget(), ws.root, ws.packages);
+
+    expect(result.diagnostics).toEqual([]);
+    expect(result.success).toBe(true);
+    expect(fs.readFileSync(path.join(ws.core.path, 'dist', 'index.js'), 'utf-8')).toContain('exports.greet');
+  });
+
+  it('refuses, writing nothing, when the given directory resolves a TypeScript older than 7', () => {
+    // From the repository root the bare specifier is TypeScript 6.0.
+    const result = createTs7Compiler(path.resolve(__dirname, '..'))(ws.core, localTarget(), ws.root, ws.packages);
+
+    expect(result.success).toBe(false);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toContain(`resolves TypeScript ${ts.version}`);
+    expect(result.outputFiles).toEqual([]);
+    expect(fs.existsSync(path.join(ws.core.path, 'dist'))).toBe(false);
+  });
+
+  it('refuses, writing nothing, when no TypeScript resolves from the given directory', () => {
+    const empty = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'tsf-no-typescript-'));
     try {
-      const result = compile(ws.core, localTarget(), ws.root, ws.packages);
+      const result = createTs7Compiler(empty)(ws.core, localTarget(), ws.root, ws.packages);
 
-      expect(result.diagnostics).toEqual([]);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"module"'), '@test/core:local');
-      const out = fs.readFileSync(path.join(ws.core.path, 'dist', 'index.js'), 'utf-8');
-      expect(out).toContain('export const greet');
+      expect(result.success).toBe(false);
+      expect(result.diagnostics).toEqual([`Cannot find "typescript" from ${empty}.`]);
+      expect(result.outputFiles).toEqual([]);
+      expect(fs.existsSync(path.join(ws.core.path, 'dist'))).toBe(false);
     } finally {
-      warn.mockRestore();
+      fs.rmSync(empty, { recursive: true, force: true });
     }
   });
 
-  it('does not warn when the target sets module, and maps preserve', () => {
-    ws = makeWorkspace(BUNDLER_TSCONFIG, BUNDLER_TSCONFIG);
-    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    try {
-      const result = compile(ws.core, localTarget({ module: 'preserve' }), ws.root, ws.packages);
+  it('refuses, writing nothing, when the tsconfig cannot be read', () => {
+    const missing: PackageInfo = { ...ws.core, tsconfig: path.join(ws.core.path, 'tsconfig.missing.json') };
 
-      expect(result.diagnostics).toEqual([]);
-      expect(warn).not.toHaveBeenCalled();
-      expect(fs.readFileSync(path.join(ws.core.path, 'dist', 'index.js'), 'utf-8')).toContain('export const greet');
-    } finally {
-      warn.mockRestore();
-    }
+    const result = compile(missing, localTarget(), ws.root, ws.packages);
+
+    expect(result.success).toBe(false);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0]).toContain('tsconfig.missing.json');
+    expect(result.outputFiles).toEqual([]);
+    expect(fs.existsSync(path.join(ws.core.path, 'dist'))).toBe(false);
   });
 
-  // Findings B6 — a user's own deprecated option must be surfaced, never swallowed.
-  it("surfaces the user's own baseUrl deprecation on 6.x and honors it on 5.x", () => {
+  it("leaves a dependent package's tsconfig untouched after a build that injects paths and widens rootDir", () => {
+    const staging = path.join(ws.root, 'staging');
+    compile(ws.core, npmTarget(staging, ws.core), ws.root, ws.packages, staging);
+    const tsconfigBefore = fs.readFileSync(ws.app.tsconfig, 'utf-8');
+
+    const result = compile(ws.app, npmTarget(staging, ws.app), ws.root, ws.packages, staging);
+
+    expect(result.success).toBe(true);
+    expect(fs.readFileSync(ws.app.tsconfig, 'utf-8')).toBe(tsconfigBefore);
+  });
+
+  it('maps a preserve target over a commonjs tsconfig: the output keeps ES module syntax', () => {
+    // bundler + commonjs is valid on 7.x, so the tsconfig alone would emit `exports.greet`.
+    const commonjs: TsconfigJson = {
+      compilerOptions: { ...CLEAN_TSCONFIG.compilerOptions, module: 'commonjs', moduleResolution: 'bundler' },
+      include: ['src/**/*'],
+    };
+    ws = makeWorkspace(commonjs, commonjs);
+
+    const result = compile(ws.core, localTarget({ module: 'preserve' }), ws.root, ws.packages);
+
+    expect(result.diagnostics).toEqual([]);
+    const out = fs.readFileSync(path.join(ws.core.path, 'dist', 'index.js'), 'utf-8');
+    expect(out).toContain('export const greet');
+    expect(out).not.toContain('exports.greet');
+  });
+
+  it("keeps a user's own paths entry instead of injecting the package entry point over it", () => {
+    // The user's entry names a different file than the one the adapter would inject, and
+    // only that file's two-argument greet makes the call below type-check.
     ws = makeWorkspace({
       compilerOptions: {
         ...CLEAN_TSCONFIG.compilerOptions,
-        baseUrl: '.',
-        paths: { '@test/core': ['../core/src/index.ts'] },
+        paths: { '@test/core': ['../core/src/alt.ts'] },
       },
       include: ['src/**/*'],
     });
-    compile(ws.core, localTarget(), ws.root, ws.packages);
+    fs.writeFileSync(
+      path.join(ws.core.path, 'src', 'alt.ts'),
+      'export const greet = (name: string, mark: string): string => `hi ${name}${mark}`;\n',
+    );
+    fs.writeFileSync(
+      path.join(ws.app.path, 'src', 'index.ts'),
+      "import { greet } from '@test/core';\nexport const run = (): string => greet('tsf', '!');\n",
+    );
+
     const result = compile(ws.app, localTarget(), ws.root, ws.packages);
 
-    if (TS6) {
+    expect(result.diagnostics).toEqual([]);
+    expect(result.success).toBe(true);
+    expect(fs.readFileSync(path.join(ws.app.path, 'dist', 'index.js'), 'utf-8')).toContain("greet)('tsf', '!')");
+  });
+
+  it('relative build repoints an emitted relative specifier whose target is missing from the output', () => {
+    const staging = path.join(ws.root, 'staging');
+    compile(ws.core, npmTarget(staging, ws.core), ws.root, ws.packages, staging);
+    // A file already in the output directory that still names the stripped `src/` segment.
+    const appOut = path.join(staging, 'test', 'app');
+    fs.mkdirSync(appOut, { recursive: true });
+    fs.writeFileSync(path.join(appOut, 'reexport.d.ts'), 'export * from "./src/index";\n');
+    const relativeTarget: ResolvedTarget = {
+      name: 'npm',
+      config: { imports: 'relative', outDir: appOut, declarations: true },
+    };
+
+    const result = compile(ws.app, relativeTarget, ws.root, ws.packages, staging);
+
+    expect(result.success).toBe(true);
+    expect(fs.existsSync(path.join(appOut, 'index.d.ts'))).toBe(true);
+    expect(fs.readFileSync(path.join(appOut, 'reexport.d.ts'), 'utf-8')).toBe('export * from "./index";\n');
+  });
+
+  it('refuses, naming the Node version, on a Node that cannot require() an ES module', () => {
+    // The Node capability is the environment, not a dependency TSF owns; it is the one thing overridden here.
+    const original = Object.getOwnPropertyDescriptor(process.features, 'require_module');
+    Object.defineProperty(process.features, 'require_module', { value: false, configurable: true });
+    try {
+      const result = compile(ws.core, localTarget(), ws.root, ws.packages);
+
       expect(result.success).toBe(false);
-      expect(result.diagnostics.some((d) => /baseUrl/.test(d) && DEPRECATION.test(d))).toBe(true);
-    } else {
-      expect(result.success).toBe(true);
-      expect(fs.existsSync(path.join(ws.app.path, 'dist', 'index.js'))).toBe(true);
+      expect(result.diagnostics).toHaveLength(1);
+      expect(result.diagnostics[0]).toContain(`this is ${process.version}`);
+      expect(fs.existsSync(path.join(ws.core.path, 'dist'))).toBe(false);
+    } finally {
+      // Put the capability back exactly as it was: an own property is restored, an inherited one is uncovered.
+      if (original) Object.defineProperty(process.features, 'require_module', original);
+      else delete (process.features as { require_module?: boolean }).require_module;
     }
   });
 });
