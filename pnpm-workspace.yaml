@@ -1,2 +1,8 @@
+# tests/ts7-probe carries TypeScript 7.1 for the 7.1 adapter spike. It is a
+# separate workspace member so its tsc bin never lands in the root
+# node_modules/.bin, where it would replace the 6.0 compiler `pnpm build` runs.
+packages:
+  - tests/ts7-probe
+
 ignoredBuiltDependencies:
   - esbuild
