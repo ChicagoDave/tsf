@@ -11,7 +11,7 @@
  * Public interface: none; this is a Vitest suite.
  *
  * Owner context: TypeScript 7.1 adapter spike, Phase 1
- * (docs/work/typescript-7-adapter-spike/plan.md). Each `describe` answers one of
+ * (docs/work/archive/typescript-7-adapter-spike/plan.md). Each `describe` answers one of
  * the plan's questions and is written up in findings.md beside it. TypeScript 7.1
  * is installed only in tests/ts7-probe (a separate workspace member), so the bare
  * `typescript` specifier and the root tsc bin stay on 6.0; the first block pins that.

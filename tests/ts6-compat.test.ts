@@ -11,7 +11,7 @@
  * The adapter-driven cases run once per LEG:
  * - `compile()` from src/compilers/tsc.ts on the installed TypeScript (5.9 or 6.0);
  * - `createTs7Compiler()` from src/compilers/tsc7.ts on the TypeScript 7.1 held in
- *   tests/ts7-probe (the 7.1 adapter spike, docs/work/typescript-7-adapter-spike).
+ *   tests/ts7-probe (the 7.1 adapter spike, docs/work/archive/typescript-7-adapter-spike).
  * Each leg takes its version gate from the compiler it runs. A case whose
  * expectation legitimately differs on 7.x says so where it branches, and has a
  * row in that spike's findings.md.

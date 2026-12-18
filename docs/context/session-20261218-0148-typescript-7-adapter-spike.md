@@ -4,18 +4,21 @@
 - Plan a bounded spike on TypeScript 7.1 (released 2026-12-18; npm `latest` = 7.1.2) on a branch, without touching the 6.0 default path or the published manifest.
 - Execute Phase 1: install 7.1 beside 6.0 and probe the 7.1 API at runtime.
 - Commit Phase 1, then execute Phase 2: build the 7.1 compile adapter and run the compat suite through it (user: "commit phase 1, then start phase 2").
+- Commit Phase 2, then run Phase 3: report the go/no-go finding and draft the second-adapter ADR (user's choice "Commit Phase 2, then run Phase 3").
+- Archive the finished plan, commit Phase 3, then start the ADR-0004 open questions interview (user's answer to the rule 11a ask: "Commit Phase 3 first, then start the interview").
 
 ## Phase Context
-- **Plan**: `docs/work/typescript-7-adapter-spike/plan.md` — a 7.1 `CompileFn` adapter proved against `tests/ts6-compat.test.ts`, ending in a go/no-go finding and a DRAFT ADR, not a release.
-- **Phase executed**: Phase 1 — "Install 7.1 beside 6.0 and probe the 7.1 API at runtime" (Medium), committed as b64169e; Phase 2 — "Build the TypeScript 7.1 compile adapter and run the compat suite through it" (Large). Both DONE, flipped by `plan-phase.sh` and advanced by the main session; Phase 2's Demonstrated line marked `[verified]` this write.
-- **Tool calls used**: 205 whole session (from `.session-state-d52f33.json`); Phase 1 used about 150 of 250, Phase 2 about 30 of 400 (event-log budget counter 172 → 201).
-- **Phase outcome**: Both completed under budget.
+- **Plan**: `docs/work/archive/typescript-7-adapter-spike/plan.md` (archived) — a 7.1 `CompileFn` adapter proved against `tests/ts6-compat.test.ts`, ending in a go/no-go finding and a DRAFT ADR, not a release. **Plan Status: DONE**; archived by the main session with `plan-archive.sh typescript-7-adapter-spike`, which released `docs/context/.current-plan` (absent, checked this write). No active plan and no CURRENT phase remain.
+- **Phase executed**: Phase 1 — "Install 7.1 beside 6.0 and probe the 7.1 API at runtime" (Medium), committed b64169e; Phase 2 — "Build the TypeScript 7.1 compile adapter and run the compat suite through it" (Large), committed 5ffbc16; Phase 3 — "Report the go/no-go finding and draft the second-adapter ADR" (Small). All three DONE, flipped and advanced by the main session through `plan-phase.sh`; the Phase 3 advance printed "every phase is terminal — Plan Status DONE". Phase 3's Demonstrated line marked `[verified: …]` this write.
+- **Tool calls used**: 262 whole session at this write (from `.session-state-d52f33.json`); Phase 1 about 150 of 250, Phase 2 about 30 of 400, Phase 3 about 10 of 100 (event-log budget counter 229 at the Phase 2 commit → 239).
+- **Phase outcome**: All three completed under budget.
 - **Out-of-scope changes**:
   - Phase 1 flip: `out of scope: docs/adrs/INDEX.md` — rebuilt by session-planner.
   - Phase 1 flip: `out of scope: docs/work/archive/tsf-oidc-publish/plan.md` — already modified in the working tree before this session started; not this session's work.
   - Phase 1 flip: `out of scope: pnpm-workspace.yaml` — this session's work (the settled install mechanism).
   - Phase 1 flip: `out of scope: tests/ts7-probe/package.json` — this session's work (the settled install mechanism).
   - Phase 2 flip: `out of scope: docs/work/archive/tsf-oidc-publish/plan.md` — same pre-existing modification; not this session's work.
+  - Phase 3 flip: `out of scope: docs/work/archive/tsf-oidc-publish/plan.md` — same pre-existing modification; not this session's work.
 
 ## Completed
 
@@ -29,13 +32,25 @@
 - **Findings**: no tsconfig discovery; `createProgram` needs enum numbers (strings panic the native compiler); `program.emit()` writes to disk; diagnostics go through `sortAndDeduplicateDiagnostics`; user `baseUrl` -> TS5102 and `node10` -> TS5108; API neither marked unstable nor promised stable. Node floor (20.19 / 22.12) read from release notes, not run.
 - The commit script also archived `docs/context/session-20261102-0035-main.md` into `docs/context/archive/` on its own; that rename is in b64169e.
 
-### Phase 2 — the 7.1 adapter and the two-leg compat suite (detail in `findings.md` section 7)
-- **Adapter**: `src/compilers/tsc7.ts` (new) exports `createTs7Compiler(typescriptFrom)` and `compileWithTs7`, both typed `CompileFn` (unchanged); `getCompiler`, `src/types.ts` and `src/config/validator.ts` are identical to main, so no config can select it (checked with `git diff main` this write).
-- **Shared helpers**: `src/compilers/tsc.ts` exports `flattenWidenedOutput`, `getOutputEntryPoint` and `getTransitiveDeps` with doc headers; the diff against main changes only the `export` keyword and doc comments (checked this write; mutation-verification agreed).
-- **Suite**: `tests/ts6-compat.test.ts` runs 15 adapter cases per leg with `describe.each` (tsc adapter on 6.0.3, TypeScript 7 adapter on 7.1.2), the esbuild declaration case and three `resolveRootDir` cases once, plus an 11-case "TypeScript 7 adapter contract" block. Each leg: 13 pass and the same 2 nested-rootDir `it.fails` (run unmarked once on both legs: same assertion, same wrong layout, then re-marked) [reported by session, unverified for the unmarked run; the 45-case file run is verified below].
-- **7.x difference**: one 7.x expectation — a user's `baseUrl` fails the build as removed (TS5102) on 7.1 where 6.0 reports a deprecation; no adapter fix and no 7.1-specific `it.fails` were needed.
-- **Built-adapter driver**: `tests/ts7-probe/run-built-adapter.cjs` (new, manual, outside vitest) requires the built `dist` adapter in CommonJS; the main session reports it printed ok with `index.js` and `index.d.ts` for both packages; the event log has `pnpm build … && node tests/ts7-probe/run-built-adapter.cjs` passed at 08:23:41Z.
-- **Mutation check response**: mutation-verification on `tsc7.ts` and `tsc.ts` returned four warnings; four 7.1-only contract cases were added (relative-import repair, declaration maps in outputFiles, preserve over a commonjs tsconfig, a user `paths` entry naming a different file, plus tsconfig-untouched after an injected widened build). The two shared YELLOW cases were left as on main — filed as issue 11.
+### Phase 2 — the 7.1 adapter and the two-leg compat suite (committed 5ffbc16; detail in `findings.md` section 7)
+- **Adapter**: `src/compilers/tsc7.ts` (new) exports `createTs7Compiler(typescriptFrom)` and `compileWithTs7`, both typed `CompileFn` (unchanged); `getCompiler`, `src/types.ts` and `src/config/validator.ts` are identical to main, so no config can select it.
+- **Shared helpers**: `src/compilers/tsc.ts` exports `flattenWidenedOutput`, `getOutputEntryPoint` and `getTransitiveDeps` with doc headers; the diff against main changes only the `export` keyword and doc comments.
+- **Suite**: `tests/ts6-compat.test.ts` runs 15 adapter cases per leg with `describe.each` (tsc adapter on 6.0.3, TypeScript 7 adapter on 7.1.2), the esbuild declaration case and three `resolveRootDir` cases once, plus an 11-case "TypeScript 7 adapter contract" block. Each leg: 13 pass and the same 2 nested-rootDir `it.fails` [reported by session, unverified for the one unmarked run; the 45-case file run is verified under Test Coverage Delta].
+- **7.x difference**: a user's `baseUrl` fails the build as removed (TS5102) on 7.1 where 6.0 reports a deprecation; no adapter fix and no 7.1-specific `it.fails` were needed.
+- **Built-adapter driver**: `tests/ts7-probe/run-built-adapter.cjs` (new, manual, outside vitest) requires the built `dist` adapter in CommonJS; event log has `pnpm build … && node tests/ts7-probe/run-built-adapter.cjs` passed at 08:23:41Z.
+- **Mutation check response**: four 7.1-only contract cases added after mutation-verification's warnings; the two shared YELLOW cases left as on main and filed as issue 11.
+
+### Phase 3 — go/no-go and the DRAFT ADR (no source or test change)
+- **Go/no-go**: `docs/work/typescript-7-adapter-spike/findings.md` section 8 reads "Verdict: GO" against the four criteria fixed in the plan before results were known, each marked Met with evidence (checked this write); criterion 3 is "Met, with the floor read and not run" — loading observed only on Node v25.8.1. The verdict answers only the spike's question (a 7.1 adapter fits behind the unchanged `CompileFn` and passes the compat gate); it is not a decision to adopt. Section 8 also records the non-gate items: API stability unstated, timings, Node floor vs `engines >=18`, remaining 6.0-only call sites, the adapter still needing 6.0, duplicated option-planning code (issue 3), the 5.9.3 rerun precondition, issue 11, how a consumer would get 7.1, what making the adapter selectable would take, one platform only.
+- **ADR-0004**: `docs/adrs/0004-second-compiler-adapter-for-typescript-7.md` (new) — Planning OPEN, Status DRAFT, Kind technical, Scope line naming the compiler, tsconfig util, types, validator, compat test, `tests/ts7-probe/`, `package.json`, `pnpm-workspace.yaml`, README and `publish.yml`; options A (opt-in transpiler beside 6.0), B (replace once the 6.0 floor is raised), C (no adoption now), none chosen; Open Questions Q-1 (adoption A/B/C, blocks merging the branch), Q-2 (peer range), Q-3 (Node floor vs engines), Q-4 (whether `resolveRootDir` moves off 6.0) (checked this write).
+- **Index**: `docs/adrs/INDEX.md` rebuilt with `adr-index.sh`; it lists ADR-0004 as OPEN, technical (checked this write).
+- **Nothing released**: `git diff main -- package.json` is empty and no tag points at HEAD (both checked this write); no version bump, peer-range change or publish.
+- No source or test file changed in Phase 3, so no test run was needed and mutation-verification did not run.
+
+### Plan archive and path repoint (after Phase 3)
+- `plan-archive.sh typescript-7-adapter-spike` moved `plan.md` and `findings.md` to `docs/work/archive/typescript-7-adapter-spike/` and released `.current-plan`.
+- References to the pre-archive path were repointed to the archive in `src/compilers/tsc7.ts`, `tests/ts7-probe/load-sync-api.cjs` and `tests/ts7-probe/run-built-adapter.cjs` (header comments only), `tests/ts7-api-probe.test.ts`, `tests/ts6-compat.test.ts`, ADR-0004 and the archived `findings.md`; none of those files names the old path any more (grep, checked this write). `docs/adrs/INDEX.md` was rebuilt again. The archived `plan.md`, this summary's earlier narrative, the state file and the event log keep the old path as history.
+- After the repoint: `npx tsc --noEmit` clean and `pnpm exec vitest run` 15 files, 220 passed, re-run by this writer at 2026-12-18T09:06:37Z, after the repoint edits at 08:57:04Z (the event log has no test row of its own after the repoint).
 
 ## Key Decisions
 
@@ -43,62 +58,65 @@
 The root alias put the 7.1.2 `tsc` into `node_modules/.bin`, so `pnpm build` would have compiled TSF with 7.1; recorded in `findings.md` section 1 as a spike-scoped choice, not an ADR. Consequence: the adapter resolves `typescript/sync` from a directory it is given (`createTs7Compiler(typescriptFrom)`).
 
 ### 2. Fold plan-review's five advisory notes into Phases 2 and 3
-User's choice; a 5.9.3 rerun of the 6.0 leg is now a precondition for merging this branch.
+User's choice; a 5.9.3 rerun of the 6.0 leg is now a precondition for merging this branch (filed as issue 12 this write).
 
 ### 3. Leave the two weak shared compat cases as on main
 Strengthening them would change the 6.0 leg relative to main mid-spike; strong 7.1-only contract cases were added instead and the 6.0-leg gap is filed as issue 11.
 
+### 4. ADR-0004 drafted — not a decision
+[ADR-0004](../adrs/0004-second-compiler-adapter-for-typescript-7.md) is a DRAFT with four open questions and no option chosen. No decision was made this session on adopting TypeScript 7 support; the spike's GO verdict is evidence for Q-1, not its answer.
+
 ## Next Phase
-- **Phase 3**: "Report the go/no-go finding and draft the second-adapter ADR" — a go/no-go section in `findings.md` judged against the four fixed criteria, DRAFT `docs/adrs/0004-second-compiler-adapter-for-typescript-7.md` (Planning OPEN, Kind, Scope, options with Consequences, amendment of ADR-0002's Consequences, non-empty Open Questions), `bash ~/.claude/scripts/adr-index.sh`, then the rule 11a ask.
-- **Tier**: Small (100 tool-call budget).
-- **Entry state**: Phase 2 DONE and committed locally on the branch (no push); Phase 3 CURRENT (since 2026-12-18) and not started; the user chose "Commit Phase 2, then run Phase 3" in this session.
+Plan complete — all phases done, and the plan is archived at `docs/work/archive/typescript-7-adapter-spike/plan.md`. Next actions outside the plan: the commit of Phase 3 that stages this write, then the ADR-0004 open questions interview (`/devarch:adr-interview` on `docs/adrs/0004-second-compiler-adapter-for-typescript-7.md`, Q-1 to Q-4). The user chose this order in answer to the rule 11a ask; no question has been answered yet and ADR-0004 is still DRAFT.
 
 ## Open Items
 
 ### Short Term
-- 10: Run a dry-run dispatch of publish.yml and register the npm trusted publisher — still open on the unanswered question whether CI trusted publishing is the standing release process (ADR-worthy); not raised again since the last write.
-- 11: Two shared compat-suite cases cannot fail on the 6.0 leg (maps preserve; injects nothing for them) — new this write.
+- 12: Rerun the restructured compat suite's 6.0 leg on TypeScript 5.9.3 before merging typescript-7-adapter-spike — filed earlier this session (its body names the pre-archive plan path; the plan now lives at `docs/work/archive/typescript-7-adapter-spike/`).
+- 11: Two shared compat-suite cases cannot fail on the 6.0 leg (maps preserve; injects nothing for them)
+- 10: Run a dry-run dispatch of publish.yml and register the npm trusted publisher — still open on the unanswered question whether CI trusted publishing is the standing release process (ADR-worthy); not raised this session.
 
 ### Long Term
 - 2: Recurrence: Release (carried forward, untouched)
-- 3: Recurrence: Build / Toolchain (carried forward; comment added this write: `tsc7.ts` on this branch holds a second copy of the rootDir-widening check and the paths planning, about sixty lines)
+- 3: Recurrence: Build / Toolchain (carried forward; commented earlier this session about the second rootDir-widening copy in `tsc7.ts`)
 - 4: tsf changed reports packages tsf publish will never publish (carried forward, untouched)
 - 7: compileWithEsbuild fails in any multi-package workspace: passes external without bundle (carried forward, untouched)
 
 ## Files Modified
 
-**Source** (2 files):
+**Source** (2 files, Phase 2):
 - `src/compilers/tsc7.ts` - new; TypeScript 7.1 `CompileFn` adapter, unregistered
 - `src/compilers/tsc.ts` - three helpers exported with doc headers, no logic change
 
-**Tests** (5 files):
+**Tests** (5 files, Phases 1–2):
 - `tests/ts6-compat.test.ts` - two-leg `describe.each` suite plus the 11-case 7.1 contract block
-- `tests/ts7-api-probe.test.ts` - new (Phase 1); 22 real-path cases against typescript 7.1.2
-- `tests/ts7-probe/package.json` - new (Phase 1) private workspace member holding typescript 7.1.2
-- `tests/ts7-probe/load-sync-api.cjs` - new (Phase 1); CommonJS loader for `typescript/sync`
+- `tests/ts7-api-probe.test.ts` - new; 22 real-path cases against typescript 7.1.2
+- `tests/ts7-probe/package.json` - new private workspace member holding typescript 7.1.2
+- `tests/ts7-probe/load-sync-api.cjs` - new; CommonJS loader for `typescript/sync`
 - `tests/ts7-probe/run-built-adapter.cjs` - new; manual driver for the built `dist` adapter
 
 **Workspace** (2 files, Phase 1):
 - `pnpm-workspace.yaml` - `packages` entry for `tests/ts7-probe`
 - `pnpm-lock.yaml` - 7.1.2 and its darwin-arm64 native binary
 
-**Plan and findings** (2 files):
-- `docs/work/typescript-7-adapter-spike/plan.md` - three-phase plan; Phases 1–2 DONE, Phase 3 CURRENT; Phase 2 Demonstrated line marked this write
-- `docs/work/typescript-7-adapter-spike/findings.md` - sections 1–6 (Phase 1) and section 7 (Phase 2 per-leg results, timings, differences, the weak-case gap, the untested 7.0 refusal)
+**Plan, findings and ADR** (4 files):
+- `docs/work/archive/typescript-7-adapter-spike/plan.md` - three-phase plan, all DONE, Plan Status DONE; archived from `docs/work/typescript-7-adapter-spike/`
+- `docs/work/archive/typescript-7-adapter-spike/findings.md` - sections 1–6 (Phase 1), 7 (Phase 2), 8 "Go / no-go" (Phase 3); archived, its self-references repointed
+- `docs/adrs/0004-second-compiler-adapter-for-typescript-7.md` - new; DRAFT, Planning OPEN, four open questions; plan/findings links repointed to the archive
+- `docs/adrs/INDEX.md` - rebuilt by session-planner (Phase 0), by `adr-index.sh` (Phase 3) and again after the repoint
 
-**Context** (4 files):
+**Context** (3 files):
 - `docs/context/project-profile.md` - regenerated by dev-context-detector
-- `docs/adrs/INDEX.md` - rebuilt by session-planner
-- `docs/context/.current-plan` - points at the spike plan
+- `docs/context/.current-plan` - pointed at the spike plan; released (deleted) by the archive
 - `docs/context/archive/session-20261102-0035-main.md` - archived by the commit script in b64169e
 
 ## Notes
 
-**Session duration**: ~1 hour so far (started 01:48 CST, this write 02:51).
+**Session duration**: ~1 hour 20 minutes so far (started 01:48 CST, this write 03:06).
 
-**Approach**: Install-and-check rather than assume, with every finding labelled Observed / Read / Not checked in `findings.md`; the adapter is proved by the same real-path suite as 6.0, not by a separate harness.
+**Approach**: Install-and-check rather than assume, with every finding labelled Observed / Read / Not checked in `findings.md`; the adapter is proved by the same real-path suite as 6.0, and the go/no-go criteria were fixed in the plan before any result existed.
 
-`package.json` appears in the hook-tracked files because the Phase 1 root alias was added and removed; `git diff main -- package.json` is empty this write. `.commit-files`, `.commit-msg` and the `.session-state-d52f33.json.*` temp files in the tracked list are the commit script's and the hooks' scratch, not work. The harness memory note on the TypeScript 7 assessment was updated but is machine-local. Pre-existing working-tree changes (older `docs/context/session-*.md`, `docs/context/archive/session-20260911-2121-main.md`, `docs/work/archive/tsf-oidc-publish/plan.md`, the `logs/` files) were dirty before this session and are not its work. Carried forward from 2026-11-04 [reported by session, unverified]: the Sharpee tsf-dependency bump is David's, and the recurrence baseline bootstrap is still due. No proposal items are cited by this plan. checkpoint-due.sh reported "not due" at the Phase 2 completion; this write exists because the user asked for a commit.
+The plan and findings now live under `docs/work/archive/typescript-7-adapter-spike/`; narrative paths above naming `docs/work/typescript-7-adapter-spike/` are history from before the archive, and issue 12's body still names the old path (not edited; the store has no edit verb). `package.json` appears in the hook-tracked files because the Phase 1 root alias was added and removed; `git diff main -- package.json` is empty this write. `.commit-files`, `.commit-msg` and the `.session-state-d52f33.json.*` temp files in the tracked list are the commit script's and the hooks' scratch, not work. The harness memory note on the TypeScript 7 assessment was updated but is machine-local. Pre-existing working-tree changes (older `docs/context/session-*.md`, `docs/context/archive/session-20260911-2121-main.md`, `docs/work/archive/tsf-oidc-publish/plan.md`, the `logs/` files, `src/.DS_Store`) were dirty before this session and are not its work. Carried forward from 2026-11-04 [reported by session, unverified]: the Sharpee tsf-dependency bump is David's, and the recurrence baseline bootstrap is still due. No proposal items are cited by this plan. The branch is local only: not pushed, not merged; merging waits on ADR-0004 Q-1 and issue 12. The 02:55 write existed because `checkpoint-due.sh` reported "due — the plan's last phase is complete"; the 03:06 write precedes the user's commit of Phase 3.
 
 ---
 
@@ -110,32 +128,34 @@ Strengthening them would change the 6.0 leg relative to main mid-spike; strong 7
 - **Blocker Category**: N/A
 - **Estimated Remaining**: N/A
 - **Rollback Safety**: safe to revert
-- **Commits**: b64169e (Phase 1, local, not pushed) — this write is staged by the next commit (rule 18); its hash is in `git log -- docs/context/session-20261218-0148-typescript-7-adapter-spike.md`
+- **Commits**: b64169e (Phase 1), 5ffbc16 (Phase 2), both local and not pushed — this write is staged by the next commit (rule 18); its hash is in `git log -- docs/context/session-20261218-0148-typescript-7-adapter-spike.md`
 
 ## Dependency/Prerequisite Check
 
 - **Prerequisites met**: typescript 7.1.2 on npm with its darwin-arm64 native binary; Node v25.8.1 supports `require()` of ESM; the 7.1 adapter's reused helpers and `resolveRootDir` load from the installed 6.0.3.
-- **Prerequisites discovered**: Node 20.19 / 22.12 floor for loading 7.1 from CommonJS against `engines.node >=18` (read, not run); a 5.9.3 rerun of the 6.0 leg before merging; the 7.1 adapter still needs 6.0 installed while `resolveRootDir` is 6.0-backed.
+- **Prerequisites discovered**: Node 20.19 / 22.12 floor for loading 7.1 from CommonJS against `engines.node >=18` (read, not run; ADR-0004 Q-3); a 5.9.3 rerun of the 6.0 leg before merging (issue 12); the 7.1 adapter still needs 6.0 installed while `resolveRootDir` is 6.0-backed (ADR-0004 Q-4).
 
 ## Architectural Decisions
 
-- None written this session; ADR-0004 (second compiler adapter for TypeScript 7) is Phase 3's DRAFT.
+- ADR-0004 (DRAFT, Planning OPEN): second compiler adapter for TypeScript 7 — poses adoption options A/B/C and four open questions; decides nothing, and must stay DRAFT until the open questions resolve through `/devarch:adr-interview` or the owner (rule 11a ask answered: interview starts after the Phase 3 commit).
 - Applied in `tsc7.ts`: ADR-0001 (user tsconfig read, never written — a contract case asserts it untouched), ADR-0002 (absolute `paths`, no `baseUrl`/`node10`/`ignoreDeprecations` injection; a user's `baseUrl` surfaces as an error), ADR-0003 (`rootDir` from `resolveRootDir` when omitted).
-- Integration Reality Statement produced in conversation (rule 13a) [reported by session, unverified as to wording]: OWNED = the typescript@7.1.2 package in `tests/ts7-probe` and its native compiler process, the built `dist` adapter, the reused 6.0-backed helpers; REAL-PATH TESTS = the 7.1 leg and contract block of `tests/ts6-compat.test.ts`, `tests/ts7-api-probe.test.ts`, and `tests/ts7-probe/run-built-adapter.cjs`; nothing stubs the 7.1 package; one case overrides `process.features.require_module` and two spy on `logger.warn`. Not gated this write (checkpoint).
+- Integration Reality Statement produced in conversation in Phase 2 (rule 13a) [reported by session, unverified as to wording]: OWNED = the typescript@7.1.2 package in `tests/ts7-probe` and its native compiler process, the built `dist` adapter, the reused 6.0-backed helpers; REAL-PATH TESTS = the 7.1 leg and contract block of `tests/ts6-compat.test.ts`, `tests/ts7-api-probe.test.ts`, and `tests/ts7-probe/run-built-adapter.cjs`; nothing stubs the 7.1 package. Not gated this write (checkpoint).
 
 ## Mutation Audit
 
-- Files with state-changing logic modified: `src/compilers/tsc7.ts` (emits `.js`/`.d.ts`/maps to `outDir`, repairs relative imports in output); `src/compilers/tsc.ts` (exports only).
+- Files with state-changing logic modified: `src/compilers/tsc7.ts` (emits `.js`/`.d.ts`/maps to `outDir`, repairs relative imports in output); `src/compilers/tsc.ts` (exports only). None in Phase 3.
 - Tests verify actual state mutations (not just events): YES (evidence: compat cases assert emitted files on disk for both legs; test event "Tests passed — 1 passed 45 passed" 2026-12-18T08:23:21Z, after the last test-file edit at 08:23:18Z) — except the two shared cases graded YELLOW, which are weak on the 6.0 leg (issue 11).
 - Known gap: the refusal when `typescript/sync` fails to load from a TypeScript 7.0 install is untested (needs a 7.0 install).
 
 ## Test Coverage Delta
 
-- Tests added: 48 this session (22 probe cases in Phase 1; 26 in Phase 2 — the 15-case 7.1 leg and the 11-case contract block).
-- Tests passing before: 172 [reported by session, unverified — from the plan's Phase 1 entry state] → after Phase 1: 194 (event "Tests passed — 15 passed 194 passed", 2026-12-18T08:11:19Z) → now: 220 across 15 files (`pnpm exec vitest run` re-run by this writer, 15 files 220 passed, 2026-12-18T08:50:49Z, after every source and test edit). `pnpm build` + built-adapter driver passed 08:23:41Z after the last `src/` edit (08:19:26Z); `npx tsc --noEmit` passed 08:21:58Z after the last `src/` edit.
-- Known untested areas: any platform other than macOS arm64; any Node other than v25.8.1 (the 7.1 loader on Node 18/20/22/24); TypeScript 5.9.3 on the restructured suite; a real workspace such as Sharpee; the 7.0 refusal path; the two weak shared cases on the 6.0 leg (issue 11).
+- Tests added: 48 this session (22 probe cases in Phase 1; 26 in Phase 2 — the 15-case 7.1 leg and the 11-case contract block); none in Phase 3.
+- Tests passing before: 172 [reported by session, unverified — from the plan's Phase 1 entry state] → after Phase 1: 194 (event "Tests passed — 15 passed 194 passed", 2026-12-18T08:11:19Z) → now: 220 across 15 files (`pnpm exec vitest run` re-run by this writer, 15 files 220 passed, 2026-12-18T08:50:49Z, after every source and test edit; only `.md` files changed since, per the event log's 08:54:06Z–08:54:25Z rows) → still 220 across 15 files after the 08:57:04Z path repoint (`npx tsc --noEmit` clean and `pnpm exec vitest run` 15 files 220 passed, re-run by this writer at 2026-12-18T09:06:37Z). `pnpm build` + built-adapter driver passed 08:23:41Z after the last `src/` edit (08:19:26Z).
+- Known untested areas: any platform other than macOS arm64; any Node other than v25.8.1 (the 7.1 loader on Node 18/20/22/24); TypeScript 5.9.3 on the restructured suite (issue 12); a real workspace such as Sharpee; the 7.0 refusal path; the two weak shared cases on the 6.0 leg (issue 11).
 
 ---
 
 **Progressive update**: checkpoint 2026-12-18 02:16 — first write: planning, Phase 1 DONE with findings and probe, Phase 2 CURRENT and not started
 **Progressive update**: checkpoint 2026-12-18 02:51 — Phase 1 committed (b64169e); Phase 2 DONE (7.1 adapter, two-leg compat suite, 220 tests re-run green); Phase 3 CURRENT; issue 11 filed, issue 3 commented
+**Progressive update**: checkpoint 2026-12-18 02:55 — Phase 2 committed (5ffbc16); Phase 3 DONE (findings section 8 verdict GO, ADR-0004 DRAFT with four open questions, INDEX rebuilt); Plan Status DONE, archive follows; Phase 3 Demonstrated line marked; issue 12 filed (5.9.3 rerun)
+**Progressive update**: checkpoint 2026-12-18 03:06 — plan archived and `.current-plan` released; pre-archive path repointed in source/test headers, ADR-0004 and findings; tsc clean and 220 tests re-run green after the repoint; rule 11a answered (commit Phase 3, then the ADR-0004 interview)

@@ -1,7 +1,7 @@
 # Session Plan: TypeScript 7.1 compiler adapter spike
 
 **Created**: 2026-12-18
-**Plan Status**: ACTIVE
+**Plan Status**: DONE
 **Overall scope**: A bounded spike on branch `typescript-7-adapter-spike`. It adds a TypeScript 7.1 compile adapter that implements TSF's existing `CompileFn` signature, and proves it against the real-path suite in `tests/ts6-compat.test.ts`. TypeScript 6.0 stays the default compiler path. The published `dependencies`, `peerDependencies` (`>=5.7 <7`) and version stay unchanged. The spike ends in a go/no-go finding and a DRAFT ADR that poses the adoption question. It does not end in a release.
 **Bounded contexts touched**: N/A — infrastructure/tooling (compiler adapters in `src/compilers/`, the TypeScript compat suite, dev-only package installation).
 **Key domain language**: N/A — plain technical framing (compile adapter, `CompileFn`, sync API instance, per-kind diagnostics, workspace `paths` injection, pinned `rootDir`).
@@ -144,5 +144,5 @@
   - Run `bash ~/.claude/scripts/adr-index.sh` and see ADR-0004 listed as OPEN in the index whose path it prints.
   - Read the go/no-go section of the findings and see one verdict, with every criterion marked.
   - Run `git diff main -- package.json` and see no output.
-- **Demonstrated**: 
-- **Status**: CURRENT (since 2026-12-18)
+- **Demonstrated**: 2026-12-18. `bash ~/.claude/scripts/adr-index.sh` printed `docs/adrs/INDEX.md`, and that index lists ADR-0004 as OPEN, technical. Section 8 of `findings.md` gives one verdict, GO, with each of the four criteria marked Met and its evidence; criterion 3 is marked as met with the Node floor read from release notes and not run. `git diff main -- package.json` printed nothing, and no tag points at HEAD. ADR-0004 is DRAFT with four open questions and no option chosen. Not demonstrated: the open questions interview, which waits on the owner (rule 11a). [verified: git event "grep -n \"0004\" docs/adrs/INDEX.md … && git diff main -- package.json" 2026-12-18T08:54:19Z, after the INDEX.md rebuild at 08:54:06Z; re-checked by work-summary-writer 2026-12-18 02:54 CST: INDEX.md lists ADR-0004 OPEN technical, findings.md section 8 reads "Verdict: GO" with four criteria Met, `git diff main -- package.json` empty, no tag at HEAD. The `adr-index.sh` run itself has no event row: reported by session, unverified]
+- **Status**: DONE

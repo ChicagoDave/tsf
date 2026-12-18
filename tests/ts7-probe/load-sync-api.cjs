@@ -11,7 +11,7 @@
  *   { ok: true,  node, typescript, requireMs, roundTripMs }
  *   { ok: false, node, code, message }
  *
- * Owner context: TypeScript 7.1 adapter spike (docs/work/typescript-7-adapter-spike).
+ * Owner context: TypeScript 7.1 adapter spike (docs/work/archive/typescript-7-adapter-spike).
  * `typescript` resolves from this directory's own package.json, which pins 7.1.2;
  * the repository root stays on TypeScript 6.0. Run it under other Node versions
  * to find the Node floor that loading 7.1 from CommonJS requires.

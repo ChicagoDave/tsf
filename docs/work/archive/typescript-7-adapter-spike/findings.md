@@ -1,6 +1,6 @@
 # Findings: TypeScript 7.1 compiler adapter spike
 
-**Plan**: `docs/work/typescript-7-adapter-spike/plan.md`
+**Plan**: `docs/work/archive/typescript-7-adapter-spike/plan.md`
 **Started**: 2026-12-18 (Phase 1)
 **Environment for every observation below**: macOS arm64, Node v25.8.1, pnpm 10.28.2, typescript 6.0.3 at the root, typescript 7.1.2 in `tests/ts7-probe`.
 
@@ -200,3 +200,30 @@ Single verbose run, per-case times summed: the 15 cases took about 1.6 s on the 
 - TypeScript 5.9.3 on the restructured suite. The 6.0 leg was re-proved on 6.0.3 only.
 - A real multi-package workspace such as Sharpee; every fixture here is two tiny packages.
 - Declaration maps, incremental builds, project references and `tsf watch`, none of which the compat cases exercise.
+
+## 8. Go / no-go
+
+**Verdict: GO.** A TypeScript 7.1 compile adapter fits behind TSF's existing compiler interface without changing it and passes the compat gate. This verdict answers the spike's question only. Whether TSF adopts the adapter is ADR-0004's open question, and the items under "Recorded, not gates" bear on that.
+
+The four criteria were fixed in the plan before any result was known.
+
+| # | Criterion | Result | Evidence |
+|---|---|---|---|
+| 1 | Every 7.1-leg case passes, or differs only where 7.x legitimately differs; no `it.fails` is unexplained apart from the issue 3 pair | Met | Section 7: 13 of 15 cases pass on the 7.1 leg. One carries a 7.x expectation (a user's `baseUrl` is removed, not deprecated). The only `it.fails` are the two nested-rootDir cases, which fail on the 6.0 leg on the same assertion. |
+| 2 | The adapter matches `CompileFn`, and `CompileFn` is unchanged | Met | `createTs7Compiler()` returns a `CompileFn` and `compileWithTs7` is typed as one; `git diff main -- src/compilers/index.ts` is empty. |
+| 3 | 7.1 loads synchronously from TSF's CommonJS output, and the Node floor this requires is stated against `engines >=18` | Met, with the floor read and not run | Loading: Observed on Node v25.8.1 through `tests/ts7-probe/load-sync-api.cjs` and through the built adapter in `dist/` (`run-built-adapter.cjs`). Floor: Node 20.19 on the 20 line and 22.12 on the 22 line, never Node 18, read from Node's release notes (section 3). TSF's `engines` allows Node 18, where the adapter refuses with a diagnostic. |
+| 4 | No TypeScript-version branch added to shared code (ADR-0002), and rootDir comes from `resolveRootDir` (ADR-0003) | Met | The diff of `src/compilers/tsc.ts` against main is three `export` keywords and their doc comments. The only version check added is inside `tsc7.ts` itself, where it refuses a TypeScript older than 7. `tsc7.ts` pins rootDir from `resolveRootDir()` when the user omits it. |
+
+### Recorded, not gates
+
+- **API stability.** Not marked unstable or experimental, and not promised stable (section 4). The API's fuller documentation was still out for review when 7.1 shipped.
+- **Time.** About 1.6 s for the 15 cases on the 6.0 leg and about 0.6 s on the 7.1 leg, single run, tiny fixtures. Opening an API instance, one request and closing it costs about 10 ms after a 20 to 30 ms first `require` (sections 2d and 7).
+- **Node floor against `engines`.** TSF declares `>=18`. The 7.1 adapter needs 20.19 or 22.12. Not run on any Node but v25.8.1.
+- **Remaining 6.0-only call sites** (section 5): `resolveRootDir` in `src/utils/tsconfig.ts`; the esbuild adapter's declaration pass (`emitDeclarationsOnly`); the rollup bundler's `transpileModule` fallback; and the unused `typescript` imports in `src/transform/imports.ts` and `src/transform/declarations.ts`. Each has a 7.1 counterpart in the table in section 5; none was ported.
+- **The 7.1 adapter still needs TypeScript 6.0 installed**, because `resolveRootDir` and the helpers it reuses from `tsc.ts` load the 6.0 package.
+- **Duplicated code.** `tsc7.ts` holds a second copy of the `paths` planning and of the rootDir-widening check, about sixty lines. The widening check is the site open issue 3 names.
+- **The restructured compat suite was re-proved on TypeScript 6.0.3 only.** ADR-0003 Decision 5 ran it on both 5.9 and 6.0, and the peer range still claims 5.x. A 5.9.3 rerun of the 6.0 leg is a precondition for merging this branch.
+- **Two shared compat cases cannot fail on the 6.0 leg** (issue 11). The 7.1 leg has stronger versions.
+- **How a consumer would get 7.1.** The peer range `>=5.7 <7` excludes it today. `compileWithTs7` resolves TypeScript from the workspace being built, so a consumer would install `typescript@7` in their own project while TSF keeps its own 6.0.
+- **What making the adapter selectable would take:** a member in the `transpiler` union in `src/types.ts`; `VALID_TRANSPILERS` in `src/config/validator.ts`; a case in `getCompiler`; the peer range; the README's TypeScript versions note; and `.github/workflows/publish.yml`, which after a merge installs the linux 7.1 binary and runs the 7.1 leg and the probe before every release. A selectable adapter also puts its messages in front of users, so that plan needs a language phase.
+- **Exercised on one platform**: macOS arm64.

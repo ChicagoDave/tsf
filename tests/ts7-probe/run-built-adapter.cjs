@@ -13,7 +13,7 @@
  *   { ok, node, typescript, packages: [{ name, success, diagnostics, emitted: [...] }] }
  *
  * Owner context: TypeScript 7.1 adapter spike, Phase 2
- * (docs/work/typescript-7-adapter-spike). The workspace is written under the OS
+ * (docs/work/archive/typescript-7-adapter-spike). The workspace is written under the OS
  * temp directory and removed before exit.
  */
 

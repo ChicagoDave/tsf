@@ -15,7 +15,7 @@
  * Owner context: build tooling / compiler orchestration. This adapter is NOT
  * registered in `getCompiler`, the `transpiler` type or the config validator: no
  * TSF config can select it. It exists for the TypeScript 7.1 adapter spike
- * (docs/work/typescript-7-adapter-spike) and is exercised by the 7.1 leg of
+ * (docs/work/archive/typescript-7-adapter-spike) and is exercised by the 7.1 leg of
  * tests/ts6-compat.test.ts.
  *
  * Invariants it holds, the same ones `./tsc` holds:
