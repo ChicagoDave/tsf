@@ -2,7 +2,7 @@
 
 **Planning**: IMPLEMENTED
 **Summary**: TSF compiles, type-checks and reads tsconfigs with its own TypeScript 7.1 only: one tsc adapter, no TypeScript-version branch, no peer dependency, Node 22.12 or later, released as 2.0.0.
-**Status**: DRAFT
+**Status**: ACCEPTED
 **Date**: 2026-12-18
 **Kind**: technical
 **Scope**: src/compilers/, src/utils/tsconfig.ts, src/transform/imports.ts, src/transform/declarations.ts, src/orchestrator/index.ts, src/cli/gh-action.ts, tests/compile-adapters.test.ts, tests/typescript-api.test.ts, tests/bundler.test.ts, package.json, pnpm-workspace.yaml, README.md
@@ -39,3 +39,5 @@ A spike (`docs/work/archive/typescript-7-adapter-spike/findings.md`, section 9) 
 Drafted with options and open questions in session d52f33 (2026-12-18), which the owner did not want in that form. Rewritten as a decided record in session 0fcc93 (2026-12-21), Phase 1 of `docs/work/archive/typescript-7-support/plan.md`, on the owner's instruction: "we don't need backwards compatibility - sharpee is the only user of tsf".
 
 How the draft's four questions were settled: Q-1, TSF adopts TypeScript 7 as its only compiler, now; Q-2, the peer dependency is removed; Q-3, `engines` rises for everyone; Q-4, `resolveRootDir` moves to the 7.1 API.
+
+Accepted by the owner in session 0c3d66 (2026-12-21), after PR 19 merged and 2.0.0 was published.
