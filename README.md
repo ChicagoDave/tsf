@@ -68,14 +68,33 @@ pnpm add -D @davidcornelson/tsf
 npm install -D @davidcornelson/tsf
 ```
 
+tsf needs Node 22.12 or later. This was run, not only read from Node's release notes: in Linux containers the full test suite and the CLI pass on Node 22.12.0 and on Node 24, and on Node 22.11.0 the CLI fails at load with `ERR_REQUIRE_ESM`.
+
 ### TypeScript versions
 
-tsf depends on TypeScript directly (currently `~6.0.3`) and compiles with that copy, so your workspace does not have to provide one. Its code is also tested running on TypeScript 5.9, for installs that dedupe to a workspace copy. The declared peer range `>=5.7 <7` records the workspace TypeScript versions tsf is tested alongside; a TypeScript 7 workspace is flagged as unsupported. TypeScript 7 removes the JavaScript compiler API tsf is built on, and tsf does not run on it.
+tsf 2.0 compiles, type-checks and reads tsconfigs with its own TypeScript 7.1 (a dependency at `~7.1.2`). The TypeScript installed in your workspace is not used by tsf. It still serves your editor and any script of yours that runs `tsc` directly.
 
-Moving a workspace to TypeScript 6.0 means two things for tsf users:
+- **Your tsconfigs must be valid on TypeScript 7.** `baseUrl` and `moduleResolution: node` (or `node10`) are errors there, and `types` defaults to `[]`, so `@types/node` globals such as `process` and `console` are not available unless you set `"types": ["node"]`. tsf reports these errors as tsc would and hides none of them. For CommonJS output, use `"moduleResolution": "bundler"`, remove `baseUrl`, and start each `paths` entry with `./`.
+- **tsf adds nothing that TypeScript 7 removed.** The workspace `paths` it adds are absolute, and it never sets `baseUrl`.
+- **`rootDir`.** If your tsconfig omits `rootDir`, tsf sets it to the common source directory, so the output layout does not depend on the compiler's default.
+- **`module`.** If neither your tsconfig nor the target sets `module`, tsf warns, because the emitted format then follows the compiler's default.
 
-- **Your own tsconfigs must be 6.0-clean.** 6.0 turns `baseUrl` and `moduleResolution: node` (node10) into errors, defaults `types` to `[]` (so `@types/node` globals such as `process` and `console` are no longer ambient unless you set `"types": ["node"]`), and tsf surfaces all of that exactly as tsc would — it never hides a diagnostic. For CommonJS output with per-target `module` overrides, use `"moduleResolution": "bundler"` and drop `baseUrl` (prefix `paths` entries with `./`). On 5.x tsf keeps that pair working by falling back to node10; on 6.0 it is accepted as is.
-- **tsf itself injects nothing deprecated.** Workspace `paths` it adds are absolute and it never sets `baseUrl`. If your tsconfig omits `rootDir`, tsf pins it to the common source directory (what 5.x inferred), so output layout does not change when the compiler default does. If neither your tsconfig nor the target sets `module`, tsf warns, because the emitted format then follows the compiler's default.
+### Upgrading from 1.1.0
+
+Version 2.0.0 is a breaking change:
+
+- TypeScript 5.x and 6.x are no longer supported. tsf always uses its own TypeScript 7.1, whatever the workspace installs.
+- The optional peer dependency on `typescript` is gone.
+- Node 22.12 or later is required.
+- The type check (`tsf build --check` and `tsf check`) runs tsf's own `tsc`. It no longer runs the workspace's `tsc` through `npx`.
+
+After upgrading, build once with `--clean`. The build cache does not record which compiler wrote its output, so without `--clean` unchanged packages keep what 1.1.0 built.
+
+Measured on Sharpee (35 packages; CommonJS, ES module and npm targets), the 2.0.0 builds ran about 3.3 times faster than the 1.1.0 builds, and their output differed from 1.1.0's only in these ways:
+
+- JavaScript was byte-identical in every file.
+- Declarations keep the quote style of the source, may list union members in another order, and drop a redundant `| undefined`. The types are the same.
+- Source maps no longer carry an empty `sourceRoot`, and some map lines differently. The JavaScript they describe is identical.
 
 ## Quick Start
 

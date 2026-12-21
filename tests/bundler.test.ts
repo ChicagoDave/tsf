@@ -4,7 +4,8 @@ import * as path from 'path';
 import type { PackageInfo, ResolvedTarget } from '../src/types';
 import { bundleWithEsbuild } from '../src/compilers/esbuild-bundler';
 import { getBundler } from '../src/compilers';
-import { bundleWithRollup } from '../src/compilers/rollup-bundler';
+import { API } from 'typescript/sync';
+import { bundleWithRollup, transpileWithTypeScript } from '../src/compilers/rollup-bundler';
 
 const TMP_DIR = path.resolve(__dirname, '.bundler-test-tmp');
 
@@ -213,6 +214,43 @@ describe('esbuild bundler', () => {
     expect(result.success).toBe(true);
     const content = fs.readFileSync(path.resolve(pkg.path, 'dist/bundle.js'), 'utf-8');
     expect(content).toContain('/* my banner */');
+  });
+});
+
+// The rollup TypeScript plugin's fallback for when esbuild cannot be loaded. It is
+// driven directly, against TSF's own TypeScript with nothing stubbed; no case
+// writes a bundle through it, because esbuild is installed wherever this suite runs.
+describe('rollup TypeScript fallback', () => {
+  const SOURCE = "import { helper } from './helper';\nexport const run = (n: number): string => helper(n);\n";
+  let api: API;
+
+  beforeEach(() => {
+    api = new API({ cwd: __dirname });
+  });
+
+  afterEach(() => {
+    api.close();
+  });
+
+  it('returns JavaScript with the types removed and ES module syntax kept', () => {
+    const result = transpileWithTypeScript(api, SOURCE, 'index.ts', false);
+
+    expect(result.code).toBe("import { helper } from './helper';\nexport const run = (n) => helper(n);\n");
+    expect(result.map).toBeNull();
+  });
+
+  it('returns a source map naming the module when asked', () => {
+    const result = transpileWithTypeScript(api, SOURCE, 'index.ts', true);
+
+    expect(result.code).toContain('export const run = (n) => helper(n);');
+    expect(JSON.parse(result.map as string)).toMatchObject({ version: 3, sources: ['index.ts'] });
+  });
+
+  it('compiles JSX in a .tsx module', () => {
+    const result = transpileWithTypeScript(api, 'export const view = (label: string) => <b>{label}</b>;\n', 'view.tsx', false);
+
+    expect(result.code).not.toContain(': string');
+    expect(result.code).toContain('export const view');
   });
 });
 

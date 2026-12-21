@@ -20,8 +20,19 @@ import { detectWorkspace } from '../resolver/workspace';
 import * as logger from '../utils/logger';
 
 /**
+ * Node.js major versions the generated workflow builds on: every release line
+ * at or above TSF's floor (`engines.node` in package.json, 22.12) that Node
+ * still supports. No entry may be below the floor.
+ */
+export const NODE_VERSION_MATRIX: readonly number[] = [22, 24, 26];
+
+/**
  * Generates a GitHub Actions workflow file for TSF builds.
- * Detects package manager and creates appropriate install/build commands.
+ * Detects package manager and creates appropriate install/build commands,
+ * with a Node.js matrix of `NODE_VERSION_MATRIX`. An existing workflow file
+ * is left as it is, with a warning.
+ *
+ * @param rootDir - Directory to write `.github/workflows/tsf.yml` under; defaults to the current directory
  */
 export function generateGitHubAction(rootDir?: string): void {
   const dir = rootDir || process.cwd();
@@ -58,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [18, 20, 22]
+        node-version: [${NODE_VERSION_MATRIX.join(', ')}]
 
     steps:
       - name: Checkout

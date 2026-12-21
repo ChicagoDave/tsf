@@ -2,11 +2,19 @@
  * @fileoverview esbuild transpilation adapter
  * @module tsf/compilers/esbuild
  *
- * Fast TypeScript transpilation using esbuild.
- * Significantly faster than tsc (10-100x) but with trade-offs:
- * - No type checking (use separate `tsc --noEmit` or `typeCheck: true`)
- * - No declaration file emission (handled by separate tsc pass)
+ * Fast TypeScript transpilation using esbuild, with trade-offs:
+ * - No type checking (use `tsf check` or `typeCheck: true`)
+ * - No declaration file emission by esbuild itself; when a target asks for
+ *   declarations, a declaration-only pass through TSF's own TypeScript writes them
  * - Simpler output (no project references, no incremental)
+ *
+ * Public interface: `compileWithEsbuild`, a `CompileFn`.
+ * Owner context: build tooling / compiler orchestration.
+ *
+ * Invariants: the user's tsconfig is read and never written (ADR-0001); the
+ * declaration pass takes `rootDir` from `resolveRootDir()` when the user omits
+ * it (ADR-0003); the TypeScript API instance opened for a compile is closed
+ * before it returns.
  *
  * Best for:
  * - Development builds where speed matters
@@ -22,18 +30,23 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import * as ts from 'typescript';
+import { API, flattenDiagnosticMessage } from 'typescript/sync';
+import type { Diagnostic, ParsedCommandLine, RawCompilerOptions } from 'typescript/sync';
 import type { PackageInfo, ResolvedTarget, CompileResult } from '../types';
 import * as logger from '../utils/logger';
 import { resolveRootDir } from '../utils/tsconfig';
 import { loadEsbuild } from '../utils/esbuild-loader';
+import { collectDiagnostics } from './diagnostics';
 
 /**
  * Compiles a package using esbuild for fast transpilation.
  *
- * esbuild strips types but does not emit .d.ts files.
- * If `declarations: true` is set, a separate tsc `--emitDeclarationOnly`
- * pass runs after esbuild to generate declaration files.
+ * esbuild strips types but does not emit .d.ts files. If `declarations: true`
+ * is set, a declaration-only pass through the TypeScript API runs after esbuild
+ * and writes the declaration files into the same output directory.
+ *
+ * It never throws for a build problem: esbuild errors and the declaration
+ * pass's diagnostics come back as `{ success: false, diagnostics }`.
  *
  * @param pkg - Package to compile
  * @param target - Build target configuration
@@ -56,13 +69,32 @@ export function compileWithEsbuild(
   // Resolve format from target config
   const format = resolveFormat(target.config.module, target.config.format);
 
-  // Find source files
-  const configFile = ts.readConfigFile(pkg.tsconfig, ts.sys.readFile);
-  const parsedConfig = ts.parseJsonConfigFileContent(
-    configFile.config || {},
-    ts.sys,
-    path.dirname(pkg.tsconfig),
-  );
+  // One TypeScript API instance serves the tsconfig read and the declaration
+  // pass; it is closed before this function returns.
+  const api = new API({ cwd: rootDir });
+  try {
+    return compileWith(api, esb, pkg, target, outDir, format, context, workspacePackages);
+  } finally {
+    api.close();
+  }
+}
+
+/** Transpiles with esbuild and, when asked, emits declarations through an open API instance. */
+function compileWith(
+  api: API,
+  esb: ReturnType<typeof loadEsbuild>,
+  pkg: PackageInfo,
+  target: ResolvedTarget,
+  outDir: string,
+  format: 'cjs' | 'esm' | 'iife',
+  context: string,
+  workspacePackages?: Map<string, PackageInfo>,
+): CompileResult {
+  // Find source files. The tsconfig is parsed in memory and never written back.
+  const configFile = api.readConfigFile(pkg.tsconfig);
+  const parsedConfig = api.parseJsonConfigFileContent(configFile.config || {}, {
+    configDirectory: path.dirname(pkg.tsconfig),
+  });
   const entryPoints = parsedConfig.fileNames;
 
   // Workspace package names to mark as external
@@ -104,22 +136,20 @@ export function compileWithEsbuild(
       logger.warn(formatEsbuildMessage(warn), context);
     }
 
-    // Collect output files
+    // Emit declarations separately if requested
+    let declarationsOk = true;
+    if (target.config.declarations) {
+      logger.verbose('Running a declaration-only TypeScript pass for declarations', context);
+      const declResult = emitDeclarationsOnly(api, pkg, target, outDir, parsedConfig);
+      diagnostics.push(...declResult.diagnostics);
+      declarationsOk = declResult.success;
+    }
+
+    // Collect output files once, after both passes, so each file is listed once.
     const outputFiles: string[] = [];
     collectFiles(outDir, outputFiles);
 
-    // Emit declarations separately if requested
-    if (target.config.declarations) {
-      logger.verbose('Running tsc --emitDeclarationOnly for declarations', context);
-      const declResult = emitDeclarationsOnly(pkg, target, outDir, parsedConfig);
-      diagnostics.push(...declResult.diagnostics);
-      outputFiles.push(...declResult.outputFiles);
-      if (!declResult.success) {
-        return { success: false, diagnostics, outputFiles };
-      }
-    }
-
-    return { success: true, diagnostics: [], outputFiles };
+    return { success: declarationsOk, diagnostics, outputFiles };
   } catch (err: any) {
     return {
       success: false,
@@ -162,20 +192,39 @@ function collectFiles(dir: string, files: string[]): void {
   }
 }
 
+/** Formats a declaration-pass diagnostic as `file(line,col): message`, or the bare message without a file. */
+function formatDeclarationDiagnostic(diagnostic: Diagnostic): string {
+  const message = flattenDiagnosticMessage(diagnostic, '\n');
+  if (diagnostic.fileName && diagnostic.startPosition) {
+    const { line, character } = diagnostic.startPosition;
+    return `${diagnostic.fileName}(${line + 1},${character + 1}): ${message}`;
+  }
+  return message;
+}
+
 /**
- * Run tsc in declaration-only mode to emit .d.ts files alongside esbuild output.
+ * Emits `.d.ts` files (and declaration maps when the target asks) for a package
+ * into the directory esbuild wrote its JavaScript to, without emitting JavaScript.
+ *
+ * @param api - Open TypeScript API instance; the program it creates is disposed here
+ * @param pkg - Package whose declarations are emitted
+ * @param target - Build target (read for `declarationMap`)
+ * @param outDir - Absolute output directory
+ * @param parsedConfig - The package's parsed tsconfig
+ * @returns Whether the pass succeeded, and its formatted diagnostics
  */
 function emitDeclarationsOnly(
+  api: API,
   pkg: PackageInfo,
   target: ResolvedTarget,
   outDir: string,
-  parsedConfig: ts.ParsedCommandLine,
-): CompileResult {
-  const options: ts.CompilerOptions = {
+  parsedConfig: ParsedCommandLine,
+): { success: boolean; diagnostics: string[] } {
+  const options: RawCompilerOptions = {
     ...parsedConfig.options,
-    // Same pin as the tsc adapter: 6.0's default rootDir (the tsconfig directory)
-    // would place .d.ts files under outDir/src while esbuild emits from outbase.
-    ...(parsedConfig.options.rootDir === undefined && { rootDir: resolveRootDir(pkg.tsconfig) }),
+    // Same pin as the tsc adapter: the compiler's default rootDir (the tsconfig
+    // directory) would place .d.ts files under outDir/src while esbuild emits from outbase.
+    ...(parsedConfig.options.rootDir === undefined && { rootDir: resolveRootDir(pkg.tsconfig, api) }),
     outDir,
     declaration: true,
     declarationMap: target.config.declarationMap ?? false,
@@ -183,31 +232,16 @@ function emitDeclarationsOnly(
     noEmit: false,
   };
 
-  const program = ts.createProgram({
-    rootNames: parsedConfig.fileNames,
-    options,
-  });
-
-  const emitResult = program.emit();
-  const allDiagnostics = ts.getPreEmitDiagnostics(program).concat(emitResult.diagnostics);
-  const diagnostics: string[] = [];
-
-  for (const diag of allDiagnostics) {
-    if (diag.file && diag.start !== undefined) {
-      const { line, character } = diag.file.getLineAndCharacterOfPosition(diag.start);
-      const message = ts.flattenDiagnosticMessageText(diag.messageText, '\n');
-      diagnostics.push(`${diag.file.fileName}(${line + 1},${character + 1}): ${message}`);
-    } else {
-      diagnostics.push(ts.flattenDiagnosticMessageText(diag.messageText, '\n'));
-    }
+  const program = api.createProgram(parsedConfig.fileNames, options);
+  let emitSkipped: boolean;
+  let diagnostics: string[];
+  try {
+    const emitResult = program.emit();
+    emitSkipped = emitResult.emitSkipped;
+    diagnostics = collectDiagnostics(program, true, emitResult.diagnostics).map(formatDeclarationDiagnostic);
+  } finally {
+    program.dispose();
   }
 
-  const outputFiles: string[] = [];
-  collectFiles(outDir, outputFiles);
-
-  return {
-    success: !emitResult.emitSkipped && diagnostics.length === 0,
-    diagnostics,
-    outputFiles,
-  };
+  return { success: !emitSkipped && diagnostics.length === 0, diagnostics };
 }
