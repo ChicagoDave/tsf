@@ -38,7 +38,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import type { TsForgeConfig, BuildOptions, BuildContext, ResolvedTarget, PackageInfo } from '../types';
 import { findConfigFile, loadConfig, loadPackageOverride } from '../config/loader';
 import { validateConfig } from '../config/validator';
@@ -69,6 +69,15 @@ export function getPublishStagingDir(): string {
   return process.env.TSF_PUBLISH_DIR || path.join(os.homedir(), '.tsf-publish');
 }
 
+/**
+ * Builds the selected targets for every applicable package, in dependency order.
+ * With `options.check`, the workspace is type-checked first with TSF's own tsc,
+ * and nothing is cleaned, compiled or written when that check fails.
+ *
+ * @param options - Target selection, npm staging, check, clean, filter and parallelism
+ * @returns true when every package and target built (or nothing needed building);
+ *   false when the config is missing or invalid, the type check fails, or a compile fails
+ */
 export async function build(options: BuildOptions): Promise<boolean> {
   // Effective rootDirs are memoized for the length of one build; forget the last
   // build's answers so a watch rebuild sees files added since.
@@ -117,7 +126,6 @@ export async function build(options: BuildOptions): Promise<boolean> {
 
   // Type check if requested
   if (options.check) {
-    logger.info('Running type check...');
     if (!runTypeCheck(ctx.rootDir)) return false;
     logger.success('Type check passed');
   }
@@ -257,6 +265,13 @@ export async function build(options: BuildOptions): Promise<boolean> {
   return !hasErrors;
 }
 
+/**
+ * Type-checks the workspace found from the current directory, without emitting
+ * (`tsf check`). The check runs TSF's own tsc, never the workspace's.
+ *
+ * @returns true when the type check passes; false when it reports errors,
+ *   cannot be started, or no ts-forge.config.json is found
+ */
 export function check(): boolean {
   const configPath = findConfigFile(process.cwd());
   if (!configPath) {
@@ -265,7 +280,6 @@ export function check(): boolean {
   }
 
   const rootDir = path.dirname(configPath);
-  logger.info('Running type check...');
   const success = runTypeCheck(rootDir);
   if (success) {
     logger.success('Type check passed');
@@ -522,17 +536,77 @@ export async function buildWatch(options: BuildOptions): Promise<void> {
   });
 }
 
-function runTypeCheck(rootDir: string): boolean {
-  try {
-    // Use tsc -b for composite projects, tsc --noEmit otherwise
-    const tsconfigPath = path.join(rootDir, 'tsconfig.json');
-    const isComposite = fs.existsSync(tsconfigPath) &&
-      JSON.parse(fs.readFileSync(tsconfigPath, 'utf-8')).compilerOptions?.composite;
+/** The TypeScript TSF depends on: its version and the tsc entry its manifest declares. */
+interface OwnTypeScript {
+  version: string;
+  tscEntry: string;
+}
 
-    const cmd = isComposite ? 'npx tsc -b --noEmit' : 'npx tsc --noEmit';
-    execSync(cmd, { cwd: rootDir, stdio: 'inherit' });
-    return true;
-  } catch {
+/**
+ * Finds TSF's own TypeScript through its package manifest, resolved from this
+ * module, so the answer never depends on what the workspace being built has
+ * installed (ADR-0004).
+ *
+ * @returns The package version and the absolute path of its tsc entry
+ * @throws If the package cannot be resolved or declares no tsc entry
+ */
+function locateOwnTypeScript(): OwnTypeScript {
+  const manifestPath = require.resolve('typescript/package.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+  const tscBin = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.tsc;
+  if (typeof manifest.version !== 'string' || typeof tscBin !== 'string') {
+    throw new Error(`${manifestPath} declares no version or no tsc entry`);
+  }
+  return { version: manifest.version, tscEntry: path.resolve(path.dirname(manifestPath), tscBin) };
+}
+
+/**
+ * Says whether the workspace root's tsconfig.json sets `composite` in its own
+ * compilerOptions, which is what selects build mode for the type check.
+ *
+ * @param rootDir - Workspace root
+ * @returns true when the root tsconfig exists and sets `composite`
+ * @throws If the root tsconfig exists and is not plain JSON
+ */
+function rootIsComposite(rootDir: string): boolean {
+  const tsconfigPath = path.join(rootDir, 'tsconfig.json');
+  if (!fs.existsSync(tsconfigPath)) return false;
+  let rootTsconfig: { compilerOptions?: { composite?: unknown } };
+  try {
+    rootTsconfig = JSON.parse(fs.readFileSync(tsconfigPath, 'utf-8'));
+  } catch (err) {
+    throw new Error(`${tsconfigPath} is not plain JSON (${err instanceof Error ? err.message : String(err)})`);
+  }
+  return !!rootTsconfig?.compilerOptions?.composite;
+}
+
+/**
+ * Type-checks the workspace with TSF's own tsc, run by the Node that is running
+ * TSF, with the workspace root as its working directory. It runs `tsc -b --noEmit`
+ * when the root tsconfig is composite and `tsc --noEmit` otherwise, and writes
+ * tsc's own output straight to the terminal.
+ *
+ * @param rootDir - Workspace root (the directory of ts-forge.config.json)
+ * @returns true when tsc exits 0; false when it reports errors or cannot be
+ *   started, in which case the reason is logged
+ */
+function runTypeCheck(rootDir: string): boolean {
+  let ownTypeScript: OwnTypeScript;
+  let buildMode: boolean;
+  try {
+    ownTypeScript = locateOwnTypeScript();
+    buildMode = rootIsComposite(rootDir);
+  } catch (err) {
+    logger.error(`Type check could not start: ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
+
+  logger.info(`Running type check (TypeScript ${ownTypeScript.version})...`);
+  const args = [ownTypeScript.tscEntry, ...(buildMode ? ['-b'] : []), '--noEmit'];
+  const result = spawnSync(process.execPath, args, { cwd: rootDir, stdio: 'inherit' });
+  if (result.error) {
+    logger.error(`Type check could not start: ${result.error.message}`);
+    return false;
+  }
+  return result.status === 0;
 }
