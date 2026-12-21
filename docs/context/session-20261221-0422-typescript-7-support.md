@@ -36,6 +36,16 @@
 - Second reading: 2 findings, lines 39 and 61, outside the plan's own lines (`git blame` gives both to a7baa4ba, re-run by this writer), so no ruling was needed; they are listed for the owner and left unchanged: "One source, two outputs." and "Declarations are rewritten too. No manual work. No build script."
 - No source file changed (`git status --short src/` shows only an untracked `.DS_Store`, re-run by this writer), so Deliverable 7's build and suite run did not apply; Phase 6's Demonstrated line already carries its `[reported by session, unverified …]` mark from the previous write.
 
+### After the plan: PR 19, merge, and the 2.0.0 release
+- commit-remote landed Phases 4 to 6 as 999d335 and pushed it (`git ls-remote` shows `refs/heads/typescript-7-support` at 999d335); its archiving step also moved `docs/context/session-20261103-2027-main.md` to `docs/context/archive/` (a 100% rename in 999d335's stat), and that file's earlier working-tree edit, from before this session, is still unstaged at the new path (`git status --short`, read by this writer).
+- The scan filer printed nothing: no issue filed, closed or reopened.
+- PR 19, "TSF 2.0.0: TypeScript 7 only" (https://github.com/ChicagoDave/tsf/pull/19), typescript-7-support into main, opened by the main session as the plan's "After the last phase" section directs; the owner merged it: `gh pr view 19` gives MERGED at 2026-12-21T19:15:09Z, merge commit 4149029 with parents 7432be1 and 999d335, and `git show 4149029:package.json` gives version 2.0.0 (read by this writer).
+- On the owner's "push the tag", the main session pushed annotated tag v2.0.0 on 4149029 (`git ls-remote` shows tag object c6c0130 peeling to 4149029).
+- Publish run 50878985105 ("Publish to npm", event push, head v2.0.0 at 4149029): conclusion success, 2026-12-21T19:19:04Z to 19:19:47Z; its log shows "Test Files 17 passed (17)", "Tests 228 passed (228)" at 19:19:36Z, the sigstore provenance at logIndex 4530365953 and "+ @davidcornelson/tsf@2.0.0" at 19:19:41Z (all read by this writer with `gh run view --log`).
+- Registry (`npm view @davidcornelson/tsf@2.0.0`, read by this writer): dist-tag latest 2.0.0, `engines.node` ">=22.12.0", dependencies `typescript` "~7.1.2" and `glob` "^13.0.0", no peerDependencies, SLSA v1 provenance attestation.
+- One run annotation: `pnpm/action-setup@v4` targets Node 20, which GitHub is deprecating on runners; it was forced to run on Node 24 (`gh run view` ANNOTATIONS, read by this writer).
+- No repository file changed after 999d335 apart from this summary; the local checkout stays on typescript-7-support and local main was not moved.
+
 ## Key Decisions
 
 ### 1. The comparison script counts a third known difference
@@ -51,7 +61,7 @@ Its "released as 2.0.0" states the decision; the release and the DRAFT to ACCEPT
 Lines 39 and 61 predate the plan (a7baa4ba), and Deliverable 3 forbids changing text the plan did not write; they are listed for the owner instead.
 
 ## Next Phase
-Plan complete — all phases done. All six phases read DONE and `**Plan Status**: DONE` in `docs/work/archive/typescript-7-support/plan.md`; the main session ran `plan-archive.sh typescript-7-support`, which moved the directory there from `docs/work/typescript-7-support/` (now absent) and released `.current-plan` (now absent), both re-checked by this writer. What remains is the owner's: open the PR to main, accept ADR-0004 (still DRAFT), merge, push tag v2.0.0, and apply the Sharpee adoption list (`docs/work/archive/typescript-7-support/findings.md` section 4).
+Plan complete — all phases done. All six phases read DONE and `**Plan Status**: DONE` in `docs/work/archive/typescript-7-support/plan.md`; the main session ran `plan-archive.sh typescript-7-support`, which moved the directory there from `docs/work/typescript-7-support/` (now absent) and released `.current-plan` (now absent), both re-checked by this writer. PR 19 is merged and 2.0.0 is published, so what remains is the owner's: accept ADR-0004 (Status still DRAFT, Planning IMPLEMENTED), apply the Sharpee adoption list (`docs/work/archive/typescript-7-support/findings.md` section 4), and answer issue 10's open question (whether releases through CI trusted publishing are ADR-worthy). Local main has not been moved to 4149029.
 
 ## Open Items
 
@@ -60,7 +70,7 @@ Plan complete — all phases done. All six phases read DONE and `**Plan Status**
 - 16: The type check is not on by default: build() runs it only with --check, and the config's typeCheck is read nowhere — commented this session with the Sharpee evidence.
 - 15: Below the Node 22.12 floor the CLI fails at load with ERR_REQUIRE_ESM and never names the floor
 - 18: tsf build --npm --clean deletes each package's local dist when the npm target shares outDir with local
-- 10: Run a dry-run dispatch of publish.yml and register the npm trusted publisher
+- 10: Run a dry-run dispatch of publish.yml and register the npm trusted publisher — commented this session: 2.0.0 was the second release through publish.yml (run 50878985105, green); the ADR question is still unanswered.
 
 ### Long Term
 - 17: Every install of TSF warns that glob 13.0.7 is deprecated
@@ -80,13 +90,16 @@ Plan complete — all phases done. All six phases read DONE and `**Plan Status**
 - `docs/adrs/0004-second-compiler-adapter-for-typescript-7.md` - Planning IMPLEMENTED; after the archive, its Session section repointed to `docs/work/archive/typescript-7-support/plan.md` (body only; header and index unchanged)
 - `docs/adrs/INDEX.md` - rebuilt by `adr-index.sh`
 
+**Session records** (1 file, moved by the commit script):
+- `docs/context/archive/session-20261103-2027-main.md` - renamed from `docs/context/` in 999d335 with no content change; its working-tree edit from before this session remains unstaged
+
 **Plan** (2 files, moved by `plan-archive.sh` from `docs/work/typescript-7-support/`):
 - `docs/work/archive/typescript-7-support/findings.md` - section 4: runs, comparison, pre-step, adoption list
 - `docs/work/archive/typescript-7-support/plan.md` - Phase 4 and 5 Demonstrated lines (marked verified by this writer), Phase 6 Demonstrated line (marked reported by this writer), flips, advances and Plan Status DONE by the script
 
 ## Notes
 
-**Session duration**: ~45 minutes (04:22 to 05:05 CST).
+**Session duration**: ~45 minutes of plan work (04:22 to 05:05 CST), then the PR, the owner's merge (13:15 CST) and the release (13:19 CST); this write at 14:00 CST.
 
 **Approach**: Session start (recap, pre-session-audit, profile three days old so not regenerated, gate cleared), then Phase 4 on the owner's "phase 4", Phase 5 on "phase 5" and Phase 6 on "phase 6"; the clone, logs, output trees and the packed tarball stay in the scratchpad and are not in the repository.
 
@@ -105,8 +118,8 @@ Integration reality (rule 13a, Phase 4 is named for an integration): the REAL-PA
 - **Blocker**: N/A
 - **Blocker Category**: N/A
 - **Estimated Remaining**: N/A
-- **Rollback Safety**: safe to revert
-- **Commits**: none before this write — this write is staged by the next commit (rule 18); its hash is in `git log -- docs/context/session-20261221-0422-typescript-7-support.md`
+- **Rollback Safety**: merged to main
+- **Commits**: 999d335 landed (pushed to origin/typescript-7-support, merged to main by PR 19 as merge commit 4149029) — this write is staged by the next commit (rule 18); its hash is in `git log -- docs/context/session-20261221-0422-typescript-7-support.md`
 
 ## Dependency/Prerequisite Check
 
@@ -115,7 +128,7 @@ Integration reality (rule 13a, Phase 4 is named for an integration): the REAL-PA
 
 ## Architectural Decisions
 
-- ADR-0004 (second compiler adapter for TypeScript 7): Planning now IMPLEMENTED, Status DRAFT — the owner's flip is pending.
+- ADR-0004 (second compiler adapter for TypeScript 7): Planning now IMPLEMENTED, Status DRAFT — the owner's flip is pending, now that 2.0.0 is released.
 - No new ADR this session.
 
 ## Mutation Audit
@@ -126,7 +139,7 @@ Integration reality (rule 13a, Phase 4 is named for an integration): the REAL-PA
 ## Test Coverage Delta
 
 - Tests added: 11 (one new file).
-- Tests passing before: 217 in 16 files → after: 228 in 17 files (evidence: event-log test rows 2026-12-21T10:26:18Z "16 passed 217 passed" and 10:39:32Z / 10:56:44Z "17 passed 228 passed", the last after the final edits at 10:56:35Z; re-run by this writer at 04:57 CST, 17 files / 228 tests passed; `npx tsc --noEmit` re-run by this writer, exit 0). Phase 6 changed only `README.md` (10:58:53Z) and `plan.md`, no source or test file, so that run still stands.
+- Tests passing before: 217 in 16 files → after: 228 in 17 files (evidence: event-log test rows 2026-12-21T10:26:18Z "16 passed 217 passed" and 10:39:32Z / 10:56:44Z "17 passed 228 passed", the last after the final edits at 10:56:35Z; re-run by this writer at 04:57 CST, 17 files / 228 tests passed; `npx tsc --noEmit` re-run by this writer, exit 0). Phase 6 changed only `README.md` (10:58:53Z) and `plan.md`, no source or test file, so that run still stands. The release run on 4149029 repeated it in CI: "Test Files 17 passed (17)", "Tests 228 passed (228)" at 2026-12-21T19:19:36Z (run 50878985105 log).
 - Known untested areas: Sharpee's own tests on the 7.1.2 output; each Sharpee package's scripts on `~7.1.2` beyond `packages/core`; timings on any platform but macOS arm64.
 
 ---
@@ -136,3 +149,5 @@ Integration reality (rule 13a, Phase 4 is named for an integration): the REAL-PA
 **Progressive update**: checkpoint 2026-12-21 05:01 — Phase 6 flipped DONE, Plan Status DONE, plan complete; the Phase 6 readings and rewrite recorded, the owner's remaining steps listed.
 
 **Progressive update**: session completed 2026-12-21 05:05 — terminal write: plan archived to `docs/work/archive/typescript-7-support/` and pointers updated, ADR-0004 Session repoint recorded, Status COMPLETE (unverified: Phase 6 readings).
+
+**Progressive update**: session completed 2026-12-21 14:00 — second terminal write: 999d335 pushed, PR 19 merged as 4149029, tag v2.0.0 published to npm by run 50878985105 (verified with git, gh and the registry), commit-script archive rename recorded, issue 10 commented, Rollback Safety merged to main.
