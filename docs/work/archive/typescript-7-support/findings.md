@@ -162,3 +162,78 @@ Run on 2026-12-21 with `node tests/packaged-install/check-packaged-install.cjs`:
 - A real workspace (Phase 4).
 - A bundle written through the rollup fallback: it runs only when esbuild cannot be loaded, and esbuild is installed here.
 - How much the memo and the shared API instance save on a real build. The spike's 13.8 s Sharpee figure predates this port.
+
+## 4. Phase 4: Sharpee on the packed TSF 2.0.0
+
+Run on 2026-12-21 in a fresh shallow clone of https://github.com/ChicagoDave/sharpee at its main tip, commit 521a6d4, in the session scratchpad: macOS arm64, Node v25.8.1, pnpm 10.13.1 (the clone's `packageManager`). The owner's working copy was not written: `git -C /Users/david/repos/sharpee status --short` printed nothing before the phase and nothing after it. Every build set `TSF_PUBLISH_DIR` to a scratchpad directory, and `~/.tsf-publish` still shows 2 July as its last change. Every row is Observed unless it says otherwise. Each build ran once.
+
+### The two runs
+
+Both runs used the same clone, so TSF and TypeScript are the only differences. The three tsconfig edits of the next subsection were applied before the baseline.
+
+- **Baseline**: the clone's own install from its lockfile, TSF 1.1.0 and TypeScript 5.9.3, `tsf build ... --clean --verbose --no-check`.
+- **Candidate**: the root `typescript` moved to `~7.1.2` and `@davidcornelson/tsf` to the tarball from `pnpm pack` (`davidcornelson-tsf-2.0.0.tgz`), installed with `pnpm install --no-frozen-lockfile`, then `tsf build ... --clean --verbose --check`. The install printed no warning that names TSF or TypeScript. Sharpee's lockfile holds glob 13.0.6, so the glob 13.0.7 warning of section 3 did not appear here.
+
+| Target | Packages built | Files written | TSF 1.1.0, TypeScript 5.9.3 | TSF 2.0.0, TypeScript 7.1.2, check on | Ratio |
+| --- | --- | --- | --- | --- | --- |
+| `local` (`--target local`) | 35 | 6487 | 43.1 s | 13.0 s | 3.3 |
+| `esm` (`--target esm`) | 28 | 5188 | 37.1 s | 11.3 s | 3.3 |
+| `npm` (`--npm`) | 34 | 5361 | 43.1 s | 13.2 s | 3.3 |
+
+All six builds exited 0. Seven packages skip the `esm` target through their own override, in both runs. A second candidate `local` build took 13.2 s.
+
+### Output compared with the baseline
+
+Compared per target with `node tests/packaged-install/compare-output-trees.cjs <baseline> <candidate>`. All three runs exited 0: both trees hold the same files and every JavaScript file is byte-identical.
+
+| Target | JavaScript | Declarations | JavaScript maps | Declaration maps | Other files |
+| --- | --- | --- | --- | --- | --- |
+| `local` | 1723, all identical | 1723: 1516 identical, 202 quote style only, 5 differ otherwise | 1723: 854 empty `sourceRoot` dropped only, 869 mappings differ | 1318: 940 empty `sourceRoot` dropped only, 378 mappings differ | none |
+| `esm` | 1297, all identical | 1297: 1209 identical, 84 quote style only, 4 differ otherwise | 1297: 1063 and 234 | 1297: 927 and 370 | none |
+| `npm` | 1318, all identical | 1318: 1229 identical, 85 quote style only, 4 differ otherwise | 1318: 631 and 687 | 1318: 940 and 378 | 89, all identical (34 staged `package.json` files, 30 `README.md` files, and templates, style sheets and fonts) |
+
+The files that differ otherwise are the same five the spike found, each read by hand. None is a new kind.
+
+- `packages/lang-en-us/sound-messages.d.ts`: quote style again. Twelve string literal types keep the source's single quotes, and two of them contain a double quote that 5.9.3 wrote escaped, so reading `'` as `"` does not make the two files equal.
+- `packages/stdlib/death/deadly-room-transformer.d.ts` and `packages/stdlib/death/probabilistic-death.d.ts`: one union each, `"yes" | "no"` written as `"no" | "yes"`.
+- `packages/world-index/story.d.ts`: `unknown | undefined` written as `unknown`, twice.
+- `stories/dungeo/combat/melee-points.d.ts` (`local` only, since dungeo is not in the other two targets): two tuples in single quotes and two unions in another member order.
+
+Beside the spike (Sharpee 44b943d, `local` only, the spike's adapter): 6483 files then and 6487 now; 1722 JavaScript files identical then and 1723 now; 202 declarations differing in quote style and 5 otherwise, both times; 13.8 s against 45.8 s then, 13.0 s against 43.1 s now. The spike recorded no `esm` or `npm` baseline.
+
+### What the type-check pre-step did
+
+Each candidate build logged `Running type check (TypeScript 7.1.2)...` and `✓ Type check passed`. Sharpee's root tsconfig is solution-style (`files: []`, three references, no `composite`), so the pre-step ran plain `tsc --noEmit` there and checked nothing (issue 14). With `export const tsfDeliberateTypeError: number = 'not a number';` added to `packages/core/src/index.ts`, a `local` build with `--check` still logged `✓ Type check passed`. The compile step then reported `packages/core/src/index.ts(159,14): error TS2322: Type 'string' is not assignable to type 'number'.` 32 times, ended with `✗ Build completed with errors` and exited 1. Output files were still written for every package. The line was removed afterwards. Not checked: what TSF 1.1.0 does with the same error.
+
+Sharpee's `ts-forge.config.json` sets `defaults.typeCheck: true`, which TSF does not read (issue 16), so the pre-step runs there only with `--check`.
+
+### Sharpee's adoption list
+
+For the owner to apply in Sharpee after 2.0.0 is published. Items 1 to 3 are what TSF's own builds need and are what the candidate run above used. Items 4 and 5 are what Sharpee's own tsc scripts need.
+
+1. **Root `package.json`**: `@davidcornelson/tsf` from `^1.1.0` to `^2.0.0`, and `typescript` from `^5.2.2` to `~7.1.2`.
+2. **Node 22.12 or later.** Both workflows that set a Node version use `'22'`, which resolves to a later 22.x. Nothing to change.
+3. **Three tsconfig edits** (the spike's, still needed at 521a6d4):
+   - `tsconfig.base.json`: `moduleResolution` from `node` to `bundler`; add `"types": ["node"]`.
+   - `stories/dungeo/tsconfig.json`: `moduleResolution` from `node` to `bundler`; remove `baseUrl` (its `paths` entries already start with `./`).
+   - `packages/platform-browser/tsconfig.json`: add `"types": ["node"]`.
+4. **Every workspace package that declares its own `typescript`** (nearly all do, at `^5.x`; `git grep -n '"typescript":' -- '*package.json'` lists them): move it to `~7.1.2` in the same change as item 3. The packages' own scripts (`build`, `typecheck`, `typecheck:tests`, `build:npm`, `dev`) run the package's tsc, and after the `tsconfig.base.json` edit TypeScript 5.9.3 rejects every tsconfig that extends it: `error TS5095: Option 'bundler' can only be used when 'module' is set to 'preserve' or to 'es2015' or later.` (run in `packages/core`). TypeScript 7 accepts it. With `packages/core` moved to `~7.1.2`, its `typecheck` and `build` scripts passed through pnpm.
+5. **Five more tsconfig edits**, for packages that TSF does not build but whose own tsc scripts fail on TypeScript 7 without them:
+   - `stories/channel-service-test/tsconfig.json`: `moduleResolution` from `node` to `bundler` (its `tsconfig.test.json` extends it).
+   - `stories/concealment-test/tsconfig.json`: `moduleResolution` from `node` to `bundler`; remove `baseUrl`.
+   - `stories/dungeo/tsconfig.esm.json`: remove `baseUrl`.
+   - `stories/family-zoo-tutorial/tsconfig.json`: `moduleResolution` from `node` to `bundler`.
+   - `tools/vscode-ext/tsconfig.json`: add `"types": ["node"]`.
+6. **Build once with `--clean`** after the upgrade, since the build cache does not know the compiler changed.
+
+How items 4 and 5 are known: TypeScript 7.1.2 was run with `--noEmit` on every `tsconfig.json`, `tsconfig.esm.json` and `tsconfig.test.json` of every package that has a script running tsc (107 tsconfigs), and TypeScript 5.9.3 on the same files with the tsconfigs as committed. On 5.9.3, 17 fail (16 `tsconfig.test.json` files with type errors in tests, and `packages/map-editor`, which is outside the workspace). On 7.1.2 with items 3 and 5 applied, the same 17 fail with the same number of errors each, a few under another error code, and nothing else fails. Those 17 are Sharpee's own and no part of this upgrade. `stories/dungeo/tsconfig.dev.json`, `stories/dungeo/tsconfig.browser-check.json` and `stories/family-zoo-tutorial/tsconfig.dev.json`, which package scripts also name, pass on 7.1.2. The `tsc --noEmit` step in `.github/workflows/build-platforms.yml` and `packages/if-domain/build.sh` use tsconfigs that pass.
+
+Three tsconfigs that no script or other tsconfig names still carry options TypeScript 7 removed: the root `tsconfig.dev.json` (`baseUrl`), the root `tsconfig.package.json` and `packages/core/tsconfig.standalone.json` (`moduleResolution: node`). `packages/map-editor`, outside the workspace, carries both.
+
+### Not checked in Phase 4
+
+- Sharpee's own tests on the 7.1.2 output (a Follow-up in the plan).
+- Every package's scripts run through pnpm with its `typescript` moved to `~7.1.2`. Only `packages/core` was run that way; the others were checked by running the root's TypeScript 7.1.2 on their tsconfigs.
+- Sharpee's `lint` scripts on TypeScript 7. `packages/core`'s already fails on 5.9.3 as committed (`ESLint couldn't determine the plugin "@typescript-eslint" uniquely`), and eight packages use `@typescript-eslint`, which loads TypeScript as a library.
+- A second run of each timing, and any platform but macOS arm64.
+- The clone's baseline and candidate trees are in the scratchpad and are not kept in the repository.
