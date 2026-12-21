@@ -39,15 +39,7 @@
   },
   "dependencies": {
     "glob": "^13.0.0",
-    "typescript": "~6.0.3"
-  },
-  "peerDependencies": {
-    "typescript": ">=5.7 <7"
-  },
-  "peerDependenciesMeta": {
-    "typescript": {
-      "optional": true
-    }
+    "typescript": "~7.1.2"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -47,7 +47,7 @@ import { detectWorkspace } from '../resolver/workspace';
 import { resolvePackages } from '../resolver/packages';
 import { getBuildOrder } from '../resolver/graph';
 import { getCompiler, getBundler } from '../compilers';
-import { fixBrokenRelativeImports } from '../compilers/tsc';
+import { fixBrokenRelativeImports } from '../compilers/output-layout';
 import { transformImports, transformEsmExtensions } from '../transform/imports';
 import { transformDeclarations } from '../transform/declarations';
 import { computeCacheKey, isCached, recordBuild, cleanCache } from '../cache';
@@ -57,6 +57,7 @@ import * as os from 'os';
 import * as logger from '../utils/logger';
 import { resolvePackageFilters } from '../utils/package-filter';
 import { writePublishManifest } from '../sync/package-json';
+import { clearResolvedRootDirs } from '../utils/tsconfig';
 
 /**
  * Returns the staging directory for npm publish builds.
@@ -69,6 +70,10 @@ export function getPublishStagingDir(): string {
 }
 
 export async function build(options: BuildOptions): Promise<boolean> {
+  // Effective rootDirs are memoized for the length of one build; forget the last
+  // build's answers so a watch rebuild sees files added since.
+  clearResolvedRootDirs();
+
   const ctx = loadBuildContext(options);
   if (!ctx) return false;
 

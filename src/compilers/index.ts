@@ -5,8 +5,11 @@
  * Provides a unified interface to different TypeScript compilation strategies.
  * Supports multiple transpilers and bundlers with a common signature.
  *
+ * Public interface: `getCompiler`, `getBundler`, and the `CompileFn` and
+ * `BundleFn` signatures. Owner context: build tooling / compiler orchestration.
+ *
  * **Transpilers** (file-by-file compilation):
- * - `tsc` (default) - TypeScript compiler, full type checking
+ * - `tsc` (default) - TSF's own TypeScript 7 compiler, full type checking
  * - `esbuild` - Fast transpilation, optional type checking
  * - `swc` - Rust-based transpiler (not yet implemented)
  *
@@ -46,7 +49,9 @@ export type BundleFn = (
 ) => CompileResult | Promise<CompileResult>;
 
 /**
- * Returns the appropriate transpiler function for a target.
+ * Returns the appropriate transpiler function for a target. `tsc`, the
+ * default, is the one TypeScript adapter: it compiles with TSF's own
+ * TypeScript, whatever TypeScript the workspace has installed.
  *
  * @param transpiler - Transpiler name: 'tsc', 'esbuild', or 'swc'
  * @returns Compilation function

@@ -1,41 +1,33 @@
 /**
- * @fileoverview Real-path probe of the TypeScript 7.1 sync API
- * @module tsf/tests/ts7-api-probe
+ * @fileoverview Real-path pin on the part of the TypeScript API that TSF calls
+ * @module tsf/tests/typescript-api
  *
- * Purpose: records, as executable assertions, how the TypeScript 7.1 API behaves
- * where TSF's 6.0 tsc adapter depends on TypeScript: config parsing, program
- * creation, diagnostics, emit, and the options TypeScript 7 removed. Nothing is
- * stubbed: every case talks to the native 7.1 compiler through `typescript/sync`
- * and asserts on what it returned and on the files it wrote.
+ * Purpose: records, as executable assertions, how TypeScript's `typescript/sync`
+ * API behaves where TSF depends on it: config parsing, program creation,
+ * diagnostics, emit (full and declaration-only), single-module transpile, and
+ * the options TypeScript 7 removed. Nothing is stubbed: every case talks to the
+ * native compiler of TSF's own `typescript` dependency and asserts on what it
+ * returned and on the files it wrote.
  *
  * Public interface: none; this is a Vitest suite.
  *
- * Owner context: TypeScript 7.1 adapter spike, Phase 1
- * (docs/work/archive/typescript-7-adapter-spike/plan.md). Each `describe` answers one of
- * the plan's questions and is written up in findings.md beside it. TypeScript 7.1
- * is installed only in tests/ts7-probe (a separate workspace member), so the bare
- * `typescript` specifier and the root tsc bin stay on 6.0; the first block pins that.
+ * Owner context: build tooling / compiler orchestration. Microsoft has not
+ * stated that this API is stable, so TSF's dependency range is tilde and this
+ * suite is the gate for moving it (ADR-0004): a TypeScript upgrade that changes
+ * a call TSF makes fails here first.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
-import { execFileSync, spawnSync } from 'child_process';
 import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as ts6 from 'typescript';
-
-type Ts7Sync = typeof import('./ts7-probe/node_modules/typescript/dist/api/sync/api.js');
-type Ts7Api = InstanceType<Ts7Sync['API']>;
+import * as typescript from 'typescript';
+import * as ts from 'typescript/sync';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const PROBE_DIR = path.resolve(__dirname, 'ts7-probe');
-const TMP = path.resolve(__dirname, '.ts7-probe-tmp');
+const TMP = path.resolve(__dirname, '.typescript-api-tmp');
 
-/** Resolves modules the way a file inside tests/ts7-probe would: `typescript` is 7.1 there. */
-const requireFromProbe = createRequire(path.join(PROBE_DIR, 'package.json'));
-const ts7: Ts7Sync = requireFromProbe('typescript/sync');
-
-/** A tsconfig with no option TypeScript 7 removed; the same shape ts6-compat uses. */
+/** A tsconfig with no option TypeScript 7 removed; the same shape the compile-adapters suite uses. */
 const CLEAN_OPTIONS: Record<string, unknown> = {
   target: 'ES2022',
   module: 'nodenext',
@@ -59,7 +51,7 @@ const BAD_SOURCE = GOOD_SOURCE + 'export const bad: number = "x";\n';
 function writeProject(compilerOptions: Record<string, unknown>, source: string = GOOD_SOURCE): string {
   fs.rmSync(TMP, { recursive: true, force: true });
   fs.mkdirSync(path.join(TMP, 'src'), { recursive: true });
-  fs.writeFileSync(path.join(TMP, 'package.json'), JSON.stringify({ name: 'probe', version: '1.0.0' }));
+  fs.writeFileSync(path.join(TMP, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0' }));
   fs.writeFileSync(path.join(TMP, 'src', 'index.ts'), source);
   const tsconfig = path.join(TMP, 'tsconfig.json');
   fs.writeFileSync(tsconfig, JSON.stringify({ compilerOptions, include: ['src/**/*'] }, null, 2));
@@ -67,7 +59,7 @@ function writeProject(compilerOptions: Record<string, unknown>, source: string =
 }
 
 /** The diagnostic codes a program reports before emit, across every per-kind call. */
-function preEmitCodes(program: ReturnType<Ts7Api['createProgram']>): number[] {
+function preEmitCodes(program: ts.Program): number[] {
   return [
     ...program.getConfigFileParsingDiagnostics(),
     ...program.getProgramDiagnostics(),
@@ -77,46 +69,27 @@ function preEmitCodes(program: ReturnType<Ts7Api['createProgram']>): number[] {
   ].map((d) => d.code);
 }
 
-describe('ts7 probe: TypeScript 7.1 installed beside 6.0', () => {
-  it('keeps the bare typescript specifier on 6.0 for src, tests and the build', () => {
-    expect(ts6.version).toMatch(/^6\.0\./);
+describe('typescript api: the package TSF depends on', () => {
+  it('is TypeScript 7.1, and its root export holds only version strings, no compiler API', () => {
+    expect(typescript.version).toMatch(/^7\.1\./);
+    // Read with require(), as TSF's CommonJS output reads it, so no ES module interop keys are added.
+    const root: Record<string, unknown> = createRequire(__filename)('typescript');
+    expect(Object.keys(root)).toHaveLength(2);
+    expect(Object.values(root).every((value) => typeof value === 'string')).toBe(true);
   });
 
-  it('keeps the root tsc bin, which `pnpm build` runs, on 6.0', () => {
-    const tscBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'tsc');
-    const out = execFileSync(tscBin, ['--version'], { encoding: 'utf-8' });
-    expect(out.trim()).toMatch(/^Version 6\.0\./);
-  });
-
-  it('resolves typescript 7.1.2 from tests/ts7-probe, whose root export is only a version', () => {
-    const root = requireFromProbe('typescript');
-    expect(root.version).toBe('7.1.2');
-    expect(Object.keys(root).sort()).toEqual(['version', 'versionMajorMinor']);
-  });
-
-  it('keeps 7.1 out of the root manifest', () => {
+  it('is declared as a tilde dependency with no peer dependency', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf-8'));
-    expect(manifest.dependencies.typescript).toBe('~6.0.3');
-    expect(manifest.peerDependencies.typescript).toBe('>=5.7 <7');
-    expect(Object.keys(manifest.devDependencies).filter((name) => name.includes('typescript'))).toEqual([]);
+    expect(manifest.dependencies.typescript).toMatch(/^~7\.1\.\d+$/);
+    expect(manifest.peerDependencies).toBeUndefined();
   });
 });
 
-describe('ts7 probe: loading 7.1 from CommonJS', () => {
-  it('a CommonJS file requires typescript/sync synchronously and reaches the native compiler', () => {
-    const run = spawnSync(process.execPath, [path.join(PROBE_DIR, 'load-sync-api.cjs')], { encoding: 'utf-8' });
-    const report = JSON.parse(run.stdout.trim());
-
-    expect(report).toMatchObject({ ok: true, node: process.version, typescript: '7.1.2' });
-    expect(run.status).toBe(0);
-  });
-});
-
-describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
-  let api: Ts7Api;
+describe('typescript api: sync API under TypeScript ' + typescript.version, () => {
+  let api: ts.API;
 
   beforeAll(() => {
-    api = new ts7.API({ cwd: REPO_ROOT });
+    api = new ts.API({ cwd: REPO_ROOT });
   });
 
   beforeEach(() => {
@@ -128,11 +101,11 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
     fs.rmSync(TMP, { recursive: true, force: true });
   });
 
-  // Question (d): what one API instance costs. The measured figures are in findings.md;
-  // the bound here only fails if the cost stops being negligible beside a compile.
+  // What one API instance costs: the bound only fails if the cost stops being
+  // negligible beside a compile.
   it('opens, answers one request and closes a fresh instance in well under a second', () => {
     const started = process.hrtime.bigint();
-    const fresh = new ts7.API({ cwd: REPO_ROOT });
+    const fresh = new ts.API({ cwd: REPO_ROOT });
     let strict: unknown;
     try {
       const parsed = fresh.parseConfigFileTextToJson('tsconfig.json', '{"compilerOptions":{"strict":true}}');
@@ -146,11 +119,10 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
     expect(elapsedMs).toBeLessThan(1000);
   });
 
-  // Question (a): tsconfig discovery.
   describe('tsconfig discovery', () => {
     it('createProgram does not find a tsconfig: no root files and no options unless given', () => {
       writeProject(CLEAN_OPTIONS);
-      const here = new ts7.API({ cwd: TMP });
+      const here = new ts.API({ cwd: TMP });
       try {
         const program = here.createProgram([], {});
         expect(program.getRootFileNames()).toEqual([]);
@@ -170,7 +142,7 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
       expect(parsed.fileNames).toEqual([path.join(TMP, 'src', 'index.ts')]);
     });
 
-    it('readConfigFile + parseJsonConfigFileContent, the pair tsc.ts uses, differ from it only in configFilePath', () => {
+    it('readConfigFile + parseJsonConfigFileContent, the pair TSF uses, differ from it only in configFilePath', () => {
       const tsconfig = writeProject(CLEAN_OPTIONS);
       const oneCall = api.parseConfigFile(tsconfig);
 
@@ -188,16 +160,15 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
     });
   });
 
-  // Question (b): option and diagnostic shapes.
   describe('option and diagnostic shapes', () => {
     it('parsed options carry enum numbers and absolute paths; raw keeps the user strings', () => {
       const tsconfig = writeProject(CLEAN_OPTIONS);
 
       const parsed = api.parseConfigFile(tsconfig);
 
-      expect(parsed.options.module).toBe(ts7.ModuleKind.NodeNext);
-      expect(parsed.options.moduleResolution).toBe(ts7.ModuleResolutionKind.NodeNext);
-      expect(parsed.options.target).toBe(ts7.ScriptTarget.ES2022);
+      expect(parsed.options.module).toBe(ts.ModuleKind.NodeNext);
+      expect(parsed.options.moduleResolution).toBe(ts.ModuleResolutionKind.NodeNext);
+      expect(parsed.options.target).toBe(ts.ScriptTarget.ES2022);
       expect(parsed.options.rootDir).toBe(path.join(TMP, 'src'));
       expect(parsed.options.outDir).toBe(path.join(TMP, 'dist'));
       expect((parsed.raw as { compilerOptions: Record<string, unknown> }).compilerOptions.module).toBe('nodenext');
@@ -223,7 +194,7 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
       expect(semantic[0]).toMatchObject({
         fileName: path.join(TMP, 'src', 'index.ts'),
         code: 2322,
-        category: ts7.DiagnosticCategory.Error,
+        category: ts.DiagnosticCategory.Error,
         startPosition: { line: 1, character: 13 },
         text: "Type 'string' is not assignable to type 'number'.",
       });
@@ -234,22 +205,21 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
       program.dispose();
     });
 
-    it('flattenDiagnosticMessage and formatDiagnostics replace the 6.0 message helpers', () => {
+    it('flattenDiagnosticMessage returns the text, and formatDiagnostics a one-based position relative to cwd', () => {
       const tsconfig = writeProject(CLEAN_OPTIONS, BAD_SOURCE);
       const parsed = api.parseConfigFile(tsconfig);
       const program = api.createProgram(parsed.fileNames, parsed.options);
       const [diagnostic] = program.getSemanticDiagnostics();
 
-      expect(ts7.flattenDiagnosticMessage(diagnostic, '\n')).toBe("Type 'string' is not assignable to type 'number'.");
+      expect(ts.flattenDiagnosticMessage(diagnostic, '\n')).toBe("Type 'string' is not assignable to type 'number'.");
       // Line and column are one-based in the formatted text; the path is relative to the API's cwd.
-      expect(ts7.formatDiagnostics([diagnostic], program).trim()).toBe(
+      expect(ts.formatDiagnostics([diagnostic], program).trim()).toBe(
         `${path.relative(REPO_ROOT, path.join(TMP, 'src', 'index.ts'))}(2,14): error TS2322: Type 'string' is not assignable to type 'number'.`,
       );
       program.dispose();
     });
   });
 
-  // Question (c): emit.
   describe('emit', () => {
     it('writes .js and .d.ts to disk itself and returns their paths, not their contents', () => {
       const tsconfig = writeProject(CLEAN_OPTIONS);
@@ -269,15 +239,15 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
       expect(fs.readFileSync(dts, 'utf-8')).toContain('export declare const greet: (name: string) => string;');
     });
 
-    it('honors an overridden outDir and module passed as enum numbers, the way the adapter will', () => {
+    it('honors an overridden outDir and module passed as enum numbers, the way the adapter passes them', () => {
       const tsconfig = writeProject(CLEAN_OPTIONS);
       const parsed = api.parseConfigFile(tsconfig);
       const outDir = path.join(TMP, 'out-esm');
       const program = api.createProgram(parsed.fileNames, {
         ...parsed.options,
         outDir,
-        module: ts7.ModuleKind.ESNext,
-        moduleResolution: ts7.ModuleResolutionKind.Bundler,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
       });
 
       const result = program.emit();
@@ -301,7 +271,54 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
     });
   });
 
-  // Question (e): the options TypeScript 7 removed, and bundler + commonjs.
+  // The esbuild adapter's declaration pass.
+  describe('declaration-only emit', () => {
+    it('writes .d.ts files and their maps and no .js when the program sets emitDeclarationOnly', () => {
+      const tsconfig = writeProject(CLEAN_OPTIONS);
+      const parsed = api.parseConfigFile(tsconfig);
+      const program = api.createProgram(parsed.fileNames, {
+        ...parsed.options,
+        declaration: true,
+        declarationMap: true,
+        emitDeclarationOnly: true,
+        noEmit: false,
+      });
+
+      const result = program.emit();
+      program.dispose();
+
+      expect(result.emitSkipped).toBe(false);
+      expect(result.diagnostics).toEqual([]);
+      expect(fs.readdirSync(path.join(TMP, 'dist')).sort()).toEqual(['index.d.ts', 'index.d.ts.map']);
+      expect(fs.readFileSync(path.join(TMP, 'dist', 'index.d.ts'), 'utf-8')).toContain(
+        'export declare const greet: (name: string) => string;',
+      );
+    });
+  });
+
+  // The rollup bundler's type-stripping fallback.
+  describe('transpileModule', () => {
+    it('strips types and keeps ES module syntax when given ModuleKind.ESNext as an enum number', () => {
+      const result = api.transpileModule(GOOD_SOURCE, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },
+        fileName: 'index.ts',
+      });
+
+      expect(result.outputText).toBe('export const greet = (name) => `hi ${name}`;\n');
+      expect(result.sourceMapText).toBeUndefined();
+    });
+
+    it('returns a source map as JSON text when sourceMap is set', () => {
+      const result = api.transpileModule(GOOD_SOURCE, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext, sourceMap: true },
+        fileName: 'index.ts',
+      });
+
+      expect(JSON.parse(result.sourceMapText as string)).toMatchObject({ version: 3, sources: ['index.ts'] });
+    });
+  });
+
+  // The options TypeScript 7 removed, and bundler resolution with commonjs output.
   describe("a user's removed options", () => {
     it('baseUrl parses without error and is reported by the program as TS5102', () => {
       const tsconfig = writeProject({ ...CLEAN_OPTIONS, baseUrl: '.' });
@@ -344,7 +361,7 @@ describe('ts7 probe: sync API under TypeScript 7.1.2', () => {
 
       expect(preEmitCodes(program)).toEqual([5102, 5102]);
       const union = [...program.getProgramDiagnostics(), ...program.getGlobalDiagnostics()];
-      expect(ts7.sortAndDeduplicateDiagnostics(union).map((d) => d.code)).toEqual([5102]);
+      expect(ts.sortAndDeduplicateDiagnostics(union).map((d) => d.code)).toEqual([5102]);
       program.dispose();
     });
 

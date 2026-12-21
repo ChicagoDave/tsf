@@ -21,7 +21,6 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import * as ts from 'typescript';
 import { globSync } from 'glob';
 import type { PackageInfo, ResolvedTarget } from '../types';
 import * as logger from '../utils/logger';

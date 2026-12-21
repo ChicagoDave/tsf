@@ -1,9 +1,11 @@
 # ADR-0003: Pin rootDir to the common source directory when the user omits it
 
+**Planning**: IMPLEMENTED
+**Summary**: When a tsconfig omits `rootDir`, TSF pins it to the common source directory through `resolveRootDir()` in src/utils/tsconfig.ts, and every emitter and output-path reader uses that function.
 **Status**: ACCEPTED
 **Date**: 2026-11-04
 **Kind**: technical
-**Scope**: src/utils/tsconfig.ts, src/compilers/tsc.ts, src/compilers/esbuild.ts, src/transform/imports.ts, src/transform/declarations.ts, tests/ts6-compat.test.ts
+**Scope**: src/utils/tsconfig.ts, src/compilers/tsc.ts, src/compilers/esbuild.ts, src/transform/imports.ts, src/transform/declarations.ts, src/compilers/output-layout.ts, tests/compile-adapters.test.ts
 
 ## Context
 
@@ -19,7 +21,7 @@ TSF supports TypeScript `>=5.7 <7` (plan Phase 4), so both defaults are live at 
 2. **A declared `rootDir` is always honored as written.** The pin applies only when `rootDir` is undefined in the parsed user config. TSF never overrides a value the user set.
 3. **Every emitter pins the same value.** The tsc adapter's `compile()` and the esbuild adapter's `emitDeclarationsOnly()` pass `rootDir: resolveRootDir(...)` in the in-memory compiler options when the user omits it. The user's tsconfig on disk is not modified (ADR-0001).
 4. **Every reader resolves through the same function.** The widened-rootDir check in the tsc adapter and the `getOutputEntryPoint()` fallbacks in `src/compilers/tsc.ts`, `src/transform/imports.ts`, and `src/transform/declarations.ts` read `resolveRootDir()`. No code path falls back to a literal `'src'` or to TypeScript's default.
-5. **The compat suite is the acceptance gate.** `tests/ts6-compat.test.ts` covers rootDir omitted for local and npm-staging builds with exact emitted layouts, esbuild declaration emit with rootDir omitted, and the three `resolveRootDir` branches. These run without stubs on both the 5.9 and 6.0 legs.
+5. **The compat suite is the acceptance gate.** `tests/ts6-compat.test.ts` covers rootDir omitted for local and npm-staging builds with exact emitted layouts, esbuild declaration emit with rootDir omitted, and the three `resolveRootDir` branches. These run without stubs on both the 5.9 and 6.0 legs. (Superseded by ADR-0004.)
 
 ## Consequences
 

@@ -7,12 +7,19 @@
  *
  * Features:
  * - Workspace package resolution via custom plugin
- * - TypeScript transpilation (via esbuild or tsc API)
+ * - TypeScript transpilation (esbuild, or TSF's own TypeScript when esbuild cannot be loaded)
  * - Node.js builtin externalization
  * - Deep import support
  * - Banner injection
  *
  * Use with `imports: "bundle"` and `bundler: "rollup"` in config.
+ *
+ * Public interface: `bundleWithRollup` (a `BundleFn`) and
+ * `transpileWithTypeScript`, the type-stripping fallback.
+ * Owner context: build tooling / compiler orchestration.
+ *
+ * Invariant: at most one TypeScript API instance is opened per bundle, and it
+ * is closed before `bundleWithRollup` returns.
  *
  * @example
  * ```typescript
@@ -23,6 +30,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { API, ModuleKind, ScriptTarget } from 'typescript/sync';
 import type { PackageInfo, ResolvedTarget, CompileResult } from '../types';
 import * as logger from '../utils/logger';
 
@@ -45,11 +53,39 @@ function loadRollup(): typeof import('rollup') {
 }
 
 /**
+ * Strips the types from one TypeScript module with the TypeScript API, keeping
+ * ES module syntax so rollup can bundle the result. This is the fallback the
+ * rollup TypeScript plugin uses when esbuild cannot be loaded.
+ *
+ * @param api - Open TypeScript API instance
+ * @param code - TypeScript source text
+ * @param fileName - Path of the module (decides `.ts` or `.tsx` handling)
+ * @param sourceMap - Whether to return a source map
+ * @returns The JavaScript text, and its source map (JSON text) or null
+ */
+export function transpileWithTypeScript(
+  api: API,
+  code: string,
+  fileName: string,
+  sourceMap: boolean,
+): { code: string; map: string | null } {
+  const result = api.transpileModule(code, {
+    compilerOptions: {
+      module: ModuleKind.ESNext,
+      target: ScriptTarget.ESNext,
+      sourceMap,
+    },
+    fileName,
+  });
+  return { code: result.outputText, map: result.sourceMapText || null };
+}
+
+/**
  * Bundles a package using Rollup for optimized output with tree-shaking.
  *
  * Includes two custom plugins:
  * - Workspace resolution: resolves @scope/pkg to source entry points
- * - TypeScript transform: strips types using esbuild (fast) or tsc (fallback)
+ * - TypeScript transform: strips types using esbuild (fast) or TypeScript (fallback)
  *
  * @param pkg - Package to bundle
  * @param target - Build target configuration
@@ -100,13 +136,15 @@ export async function bundleWithRollup(
     },
   };
 
-  // Rollup plugin for TypeScript (simple transpile via esbuild or sucrase)
-  // We use a minimal approach: load .ts files and strip types
+  // Opened by the TypeScript fallback on first use, closed when the bundle ends.
+  let typescriptApi: API | undefined;
+
+  // Rollup plugin for TypeScript: load .ts files and strip types
   const typescriptPlugin: import('rollup').Plugin = {
     name: 'tsf-typescript',
     async transform(code, id) {
       if (!/\.tsx?$/.test(id)) return null;
-      // Use esbuild for type stripping if available, otherwise try sucrase
+      // Use esbuild for type stripping if available, otherwise TypeScript
       try {
         const esb = require('esbuild');
         const result = esb.transformSync(code, {
@@ -116,17 +154,9 @@ export async function bundleWithRollup(
         });
         return { code: result.code, map: result.map || null };
       } catch {
-        // Fallback: strip type annotations with TypeScript compiler API
-        const ts = require('typescript');
-        const result = ts.transpileModule(code, {
-          compilerOptions: {
-            module: ts.ModuleKind.ESNext,
-            target: ts.ScriptTarget.ESNext,
-            sourceMap: target.config.sourceMap ?? false,
-          },
-          fileName: id,
-        });
-        return { code: result.outputText, map: result.sourceMapText || null };
+        // Fallback: strip type annotations with the TypeScript API
+        typescriptApi ??= new API({ cwd: rootDir });
+        return transpileWithTypeScript(typescriptApi, code, id, target.config.sourceMap ?? false);
       }
     },
   };
@@ -202,6 +232,8 @@ export async function bundleWithRollup(
       diagnostics: [err.message || String(err)],
       outputFiles: [],
     };
+  } finally {
+    typescriptApi?.close();
   }
 }
 

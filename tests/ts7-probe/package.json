@@ -1,9 +1,0 @@
-{
-  "name": "tsf-ts7-probe",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Holds the TypeScript 7.1 install that the TSF 7.1 adapter spike tests load. Kept out of the root manifest so the root tsc bin stays on TypeScript 6.0.",
-  "dependencies": {
-    "typescript": "7.1.2"
-  }
-}
